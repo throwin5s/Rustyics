@@ -1,0 +1,13 @@
+# Rust
+/target/
+
+# Xcode
+/build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+*.xcscmblueprint
+*.xccheckout
+
+# macOS
+.DS_Store

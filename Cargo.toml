@@ -1,0 +1,21 @@
+[package]
+name = "rustyics"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "The Rust core of Rustyics: waveform peaks, lyric timing and LRC files"
+license = "MIT"
+
+# Built as a static library for the SwiftUI app in apple/, and as a plain rlib
+# so the unit tests (cargo test) run against the same code.
+[lib]
+name = "rustyics_core"
+path = "src/lib.rs"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
