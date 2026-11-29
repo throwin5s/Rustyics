@@ -3,6 +3,8 @@
 
 # Rust
 /target/
+/windows/target/
+/windows/dist/
 
 # Xcode
 /build/

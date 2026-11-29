@@ -1,11 +1,13 @@
 # Rustyics
 
-A lyric writer for macOS: attach the song, write the lines, stamp them with the
-playhead, and export a `.lrc` that any player understands. The window is SwiftUI
-with Liquid Glass; the work behind it (waveform peaks, timing, the `.lrc` format)
-is a Rust core.
+A lyric writer for macOS and Windows: attach the song, write the lines, stamp
+them with the playhead, and export a `.lrc` that any player understands. The Mac
+window is SwiftUI with Liquid Glass; the Windows window is native Rust with
+egui. Both sit on the same Rust core for waveform peaks, timing and the `.lrc`
+format.
 
 ![Rustyics](https://img.shields.io/badge/macOS-26%2B-blue)
+![Rustyics](https://img.shields.io/badge/Windows-10%2F11-0078D4)
 
 ## Layout
 
@@ -30,6 +32,13 @@ apple/
     Models.swift      LyricLine, SongFile
     Theme.swift       backdrop and accents
     Rustyics-Bridging-Header.h
+windows/
+  Cargo.toml          the Windows app, a separate crate on the same core
+  src/main.rs         window, tabs, lyric sheet, transport, dialogs
+  src/audio.rs        decode once to stereo, play through cpal, seek by position
+  src/analysis.rs     tempo and key suggestions, key reference
+  src/project.rs      project folders, staging save, session recovery
+  src/model.rs        lyric lines and the JSON shapes shared with the Mac
 ```
 
 ## Building
@@ -71,6 +80,39 @@ cargo test                       # peaks, timing, .lrc read/write
    `~/Library/Application Support/Rustyics/session.json` a moment after each
    change, so quitting without saving does not lose the sheet either.
 
+## Windows app
+
+Download `Rustyics-Windows-x64.zip` from the repository's **Releases** page,
+unzip it anywhere, and run `Rustyics.exe`. There is no installer and nothing is
+installed system-wide. The executable is not code-signed, so Windows SmartScreen
+may ask you to confirm the first launch (**More info** → **Run anyway**). It needs
+Windows 10 or 11 with normal OpenGL 3.3 graphics support.
+
+The Windows version has the same workflow in a native window: attach or drop a
+beat, play and seek on the waveform, write and stamp lines, auto-time, import and
+export `.lrc`, and save `.rustyics` projects (including BPM, key and the first
+beat). Beat and Timing are separate tabs, so neither needs scrolling at the
+normal window size.
+
+Supported audio: MP3, WAV, FLAC, OGG and AAC. M4A is not supported in this
+version. Projects and session recovery live in the same formats as the Mac app;
+the session file is `%APPDATA%\Rustyics\session.json`.
+
+Shortcuts: Space plays or pauses, `S` stamps the next untimed line, `←`/`→` seek
+five seconds, `Ctrl+S` saves, `Ctrl+O` opens, `Ctrl+Z` undoes a line or timing
+change, and `H` opens the guide.
+
+To build it yourself on Windows:
+
+```sh
+cargo build --release --manifest-path windows/Cargo.toml
+# windows/target/release/Rustyics.exe
+```
+
+On macOS the same build can be cross-compiled with the MinGW toolchain and the
+`x86_64-pc-windows-gnu` target; the GitHub Actions workflow also builds the
+executable on `windows-latest` for every change under `windows/` or `src/`.
+
 ## A project folder
 
 ```
@@ -95,7 +137,9 @@ space, and the sheet ends with an *Add a line* row instead of a gap.
 
 ## Notes
 
-- Nothing is sandboxed or notarized: the app is ad-hoc signed for local use, and
-  it reads audio from wherever you picked it.
+- Nothing is sandboxed or notarized: the Mac app is ad-hoc signed for local use,
+  and both apps read audio from wherever you picked it.
 - The Rust core owns the text formats, so Swift never parses a timestamp or
   builds a `.lrc` by hand.
+- The Windows app decodes the whole beat into memory so seeking and the waveform
+  are instant; very long tracks therefore use correspondingly more RAM.

@@ -7,5 +7,5 @@
 //! boundary.
 
 mod ffi;
-mod lrc;
-mod peaks;
+pub mod lrc;
+pub mod peaks;
