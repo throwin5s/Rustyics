@@ -1,3 +1,6 @@
+# Local workspace data
+/.freebuff/
+
 # Rust
 /target/
 
