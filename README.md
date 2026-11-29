@@ -9,6 +9,9 @@ format.
 ![Rustyics](https://img.shields.io/badge/macOS-26%2B-blue)
 ![Rustyics](https://img.shields.io/badge/Windows-10%2F11-0078D4)
 
+[**Download the Windows build**](https://github.com/throwin5s/Rustyics/releases/latest)
+— unzip `Rustyics-Windows-x64.zip` and run `Rustyics.exe`.
+
 ## Layout
 
 ```
