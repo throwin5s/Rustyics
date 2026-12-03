@@ -14,28 +14,15 @@ struct ContentView: View {
     @State private var confirmImport = false
     @State private var confirmExport = false
     @State private var confirmOpen = false
-    @State private var sidebarTab = 0
+    @State private var showingStage = false
 
     var body: some View {
         VStack(spacing: Theme.gap) {
             header
 
             HStack(alignment: .top, spacing: Theme.gap) {
-                VStack(spacing: Theme.gap) {
-                    Picker("Tools", selection: $sidebarTab) {
-                        Text("Beat").tag(0)
-                        Text("Timing").tag(1)
-                    }
-                    .pickerStyle(.segmented)
-                    ScrollView {
-                        if sidebarTab == 0 {
-                            AudioPanel(onChoose: { pickingAudio = true })
-                        } else {
-                            TimingPanel()
-                        }
-                    }
-                }
-                .frame(width: 360)
+                LeftPanel(onChoose: { pickingAudio = true })
+                    .frame(width: 360)
 
                 LyricsEditor(onImport: { if store.lines.isEmpty { importingLRC = true } else { confirmImport = true } }, onExport: { if store.untimedWrittenCount > 0 { confirmExport = true } else { exportLRC() } })
             }
@@ -43,14 +30,19 @@ struct ContentView: View {
         }
         .padding(.horizontal, Theme.margin)
         .padding(.top, 16)
-        .padding(.bottom, 6)
+        .padding(.bottom, Theme.gap)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PlayerBar()
+            PlayerBar(onStage: { showingStage = true })
                 .padding(.horizontal, Theme.margin)
-                .padding(.bottom, 14)
+                .padding(.bottom, Theme.margin)
         }
         .background { Theme.Backdrop() }
+        .overlay {
+            if showingStage {
+                StageView(onClose: { showingStage = false })
+            }
+        }
         .onAppear { store.undoManager = undoManager }
         .onChange(of: undoManager) { _, manager in store.undoManager = manager }
         .fileImporter(isPresented: $pickingAudio, allowedContentTypes: [.audio]) { result in
@@ -86,31 +78,37 @@ struct ContentView: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: Theme.row) {
+            VStack(alignment: .leading, spacing: Theme.tight) {
                 Text("Rustyics")
                     .font(.system(size: 24, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                Text(subtitle)
-                    .font(.system(size: 11.5, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+                Theme.Caption(text: subtitle)
                     .lineLimit(1)
             }
             Spacer(minLength: 16)
 
             Button { if store.hasUnsavedChanges { confirmOpen = true } else { openProject() } } label: {
-                Label("Open", systemImage: "folder")
+                Image(systemName: "folder")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 16, height: 16)
             }
             .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
+            .buttonBorderShape(.circle)
             .help("Open a saved project")
+            .accessibilityLabel("Open project")
+            .keyboardShortcut("o", modifiers: .command)
 
             Button(action: saveProject) {
-                Label("Save", systemImage: "tray.and.arrow.down")
+                Image(systemName: "tray.and.arrow.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 16, height: 16)
             }
             .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
+            .buttonBorderShape(.circle)
             .help("Save the beat and the sheet as a project folder")
+            .accessibilityLabel("Save project")
+            .keyboardShortcut("s", modifiers: .command)
 
             Button { pickingAudio = true } label: {
                 Label(store.hasAudio ? "Replace Audio" : "Attach Audio", systemImage: "waveform")
@@ -118,6 +116,15 @@ struct ContentView: View {
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.capsule)
             .tint(Theme.accent)
+
+            SettingsLink {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: 13, weight: .semibold))
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .help("Settings: the backdrop and snap")
+            .accessibilityLabel("Open settings")
 
             Button { showingGuide = true } label: {
                 Image(systemName: "questionmark.circle")
@@ -130,7 +137,6 @@ struct ContentView: View {
         }
         // The title sits below the traffic lights, so it lines up with the cards.
         .padding(.top, 8)
-        .padding(.trailing, 2)
     }
 
     private var subtitle: String {

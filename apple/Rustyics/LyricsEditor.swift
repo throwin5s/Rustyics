@@ -7,6 +7,8 @@ struct LyricsEditor: View {
     let onImport: () -> Void
     let onExport: () -> Void
     @FocusState private var focused: LyricLine.ID?
+    /// Which history sheet is open: every line's, or one line's.
+    @State private var historyTarget: HistoryTarget?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -14,46 +16,43 @@ struct LyricsEditor: View {
             sheet
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .onChange(of: focused) { _, _ in store.endTextEdit() }
+        .sheet(item: $historyTarget) { target in
+            LineHistorySheet(lineID: target.lineID)
+        }
         .glassPanel()
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: Theme.row) {
+            VStack(alignment: .leading, spacing: Theme.tight) {
                 Theme.SectionLabel(text: "Lyrics")
-                Text(store.lines.isEmpty ? "No lines yet" : "\(store.lines.count) lines · \(store.timedCount) timed")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+                Theme.Caption(text: store.lines.isEmpty ? "No lines yet" : "\(store.lines.count) lines · \(store.timedCount) timed")
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: Theme.row)
 
-            Button(action: onImport) {
-                Image(systemName: "square.and.arrow.down")
+            Menu {
+                Button("Import a .lrc…", action: onImport)
+                Button("Export a .lrc…", action: onExport)
+                    .disabled(store.timedCount == 0)
+                Divider()
+                Button("Line history…") { historyTarget = .all }
+                Divider()
+                Toggle("Follow the playhead", isOn: Binding(
+                    get: { store.followsPlayhead },
+                    set: { store.followsPlayhead = $0 }
+                ))
+            } label: {
+                Image(systemName: "ellipsis")
                     .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 18, height: 18)
+                    .frame(width: 16, height: 16)
             }
+            .menuStyle(.button)
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
-            .help("Import a .lrc lyric sheet")
-            .accessibilityLabel("Import lyrics")
-
-            Button(action: onExport) {
-                Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 12, weight: .semibold))
-                    .frame(width: 18, height: 18)
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .disabled(store.timedCount == 0)
-            .help(store.timedCount == 0 ? "Add a timestamp before exporting" : "Export these lyrics as a .lrc")
-            .accessibilityLabel("Export lyrics")
-
-            Button { store.followsPlayhead.toggle() } label: {
-                Label("Follow", systemImage: store.followsPlayhead ? "checkmark.circle.fill" : "circle")
-            }
-            .buttonStyle(.glass)
-            .buttonBorderShape(.capsule)
-            .help("Scroll the sheet to the line that is playing")
+            .menuIndicator(.hidden)
+            .help("Import, export, line history and following the playhead")
+            .accessibilityLabel("Sheet options")
 
             Button {
                 focused = store.addLine()
@@ -63,9 +62,9 @@ struct LyricsEditor: View {
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
         }
-        .padding(.horizontal, 18)
-        .padding(.top, 16)
-        .padding(.bottom, 10)
+        .padding(.horizontal, Theme.inset)
+        .padding(.top, Theme.inset)
+        .padding(.bottom, Theme.block)
     }
 
     @ViewBuilder
@@ -75,15 +74,14 @@ struct LyricsEditor: View {
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(spacing: 4) {
+                    LazyVStack(spacing: Theme.tight) {
                         ForEach(store.lines) { line in
-                            LyricsRow(line: line, focused: $focused)
+                            LyricsRow(line: line, focused: $focused, onHistory: { historyTarget = .line(line.id) })
                         }
                         addRow
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 2)
-                    .padding(.bottom, 14)
+                    .padding(.horizontal, Theme.inset)
+                    .padding(.bottom, Theme.inset)
                 }
                 .scrollIndicators(.never)
                 .onChange(of: store.currentLineID) { _, id in
@@ -101,7 +99,7 @@ struct LyricsEditor: View {
         Button {
             focused = store.addLine()
         } label: {
-            HStack(spacing: 7) {
+            HStack(spacing: Theme.tight) {
                 Image(systemName: "plus")
                     .font(.system(size: 11, weight: .semibold))
                 Text("Add a line")
@@ -109,18 +107,17 @@ struct LyricsEditor: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(.white.opacity(0.7))
-            .padding(.horizontal, 14)
-            .padding(.vertical, 11)
+            .padding(.horizontal, Theme.block)
+            .padding(.vertical, Theme.row)
             .frame(maxWidth: .infinity)
             .background(Color.white.opacity(0.02), in: Theme.tile)
             .contentShape(Theme.tile)
         }
         .buttonStyle(.plain)
-        .padding(.top, 2)
     }
 
     private var emptyState: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: Theme.block) {
             ZStack {
                 Circle()
                     .fill(Theme.accent.opacity(0.12))
@@ -130,11 +127,11 @@ struct LyricsEditor: View {
             }
             .frame(width: 68, height: 68)
 
-            VStack(spacing: 6) {
+            VStack(spacing: Theme.tight) {
                 Text("Your lyric sheet is empty")
                     .font(.system(size: 19, weight: .semibold, design: .rounded))
                     .foregroundStyle(.white)
-                Text("Attach a beat, then write a line and press Return for the next one. Click a line's time to stamp it at the playhead, or let Auto-time spread the finished sheet across the track.")
+                Text("Attach a beat, write a line, and press Return for the next one. ⌘T stamps the line at the playhead.")
                     .font(.system(size: 13, design: .rounded))
                     .foregroundStyle(.white.opacity(0.5))
                     .multilineTextAlignment(.center)
@@ -151,23 +148,45 @@ struct LyricsEditor: View {
             .buttonBorderShape(.capsule)
             .controlSize(.large)
             .tint(Theme.accent)
-            .padding(.top, 4)
+            .padding(.top, Theme.tight)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(28)
+        .padding(Theme.inset)
+    }
+}
+
+/// Which history sheet is open: every line's, or one line's. `LyricLine.ID` is a
+/// plain string, which `sheet(item:)` cannot identify on its own.
+private enum HistoryTarget: Identifiable {
+    case all
+    case line(String)
+
+    var id: String {
+        switch self {
+        case .all: "all"
+        case .line(let line): "line-\(line)"
+        }
+    }
+
+    var lineID: String? {
+        switch self {
+        case .all: nil
+        case .line(let line): line
+        }
     }
 }
 
 private struct LyricsRow: View {
     let line: LyricLine
     @FocusState.Binding var focused: LyricLine.ID?
+    let onHistory: () -> Void
     @Environment(SongStore.self) private var store
     @State private var hovering = false
     @State private var showTimeEditor = false
     @State private var editingTime = ""
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Theme.row) {
             Button(action: stampOrSeek) {
                 stampChip
             }
@@ -187,6 +206,31 @@ private struct LyricsRow: View {
                 }
 
             Group {
+                HStack(spacing: Theme.tight) {
+                    nudge(-0.1, symbol: "chevron.left", help: "Earlier by a tenth of a second")
+                    nudge(0.1, symbol: "chevron.right", help: "Later by a tenth of a second")
+                }
+                .opacity(hovering && line.isTimed ? 1 : 0)
+                .allowsHitTesting(hovering && line.isTimed)
+                .animation(.easeOut(duration: 0.12), value: hovering)
+
+                // The slot is always reserved, so the text never reflows when
+                // history first appears or when the row gains or loses focus.
+                ZStack {
+                    if !store.history.versions(for: line.id).isEmpty {
+                        Button(action: onHistory) {
+                            Image(systemName: "clock.arrow.circlepath")
+                                .font(.system(size: 11, weight: .semibold))
+                        }
+                        .buttonStyle(.glass)
+                        .buttonBorderShape(.circle)
+                        .controlSize(.small)
+                        .help("Earlier versions of this line")
+                        .accessibilityLabel("Line history")
+                    }
+                }
+                .frame(width: 24, height: 24)
+
                 Button { store.clearTime(line.id) } label: {
                     Image(systemName: "xmark.circle")
                         .font(.system(size: 11, weight: .semibold))
@@ -208,6 +252,8 @@ private struct LyricsRow: View {
                 .help("Delete this line")
                 .accessibilityLabel("Delete line")
                 Menu {
+                    Button("Line history…") { onHistory() }
+                    Divider()
                     Button("Set timestamp to playhead") { store.stamp(line.id) }
                     if let time = line.start {
                         Button("Earlier by 0.1 seconds") { store.stamp(line.id, at: max(0, time - 0.1)) }
@@ -217,11 +263,18 @@ private struct LyricsRow: View {
                             Button("Later by one beat") { store.stamp(line.id, at: time + beat) }
                         }
                     }
+                    if store.loopStart != nil {
+                        Button("Put in the loop's bar") { store.dedicateToLoopBar(line.id) }
+                    }
+                    if let bar = line.start.flatMap({ store.barNumber(at: $0) }) {
+                        Button("Loop this line's bar") { store.loopBar(bar) }
+                    }
                     Button("Edit timestamp…") { editingTime = line.start.map { String(format: "%.2f", $0) } ?? "0"; showTimeEditor = true }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .accessibilityLabel("Timestamp options")
+                .help("Line history and timestamp options")
+                .accessibilityLabel("Line options")
             }
         }
         .alert("Timestamp in seconds", isPresented: $showTimeEditor) {
@@ -232,15 +285,15 @@ private struct LyricsRow: View {
                 else { store.errorMessage = "Enter a valid, nonnegative number of seconds." }
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Theme.block)
+        .padding(.vertical, Theme.row)
         .background(background, in: Theme.tile)
         .overlay(alignment: .leading) {
             if isCurrent {
                 Capsule()
                     .fill(Theme.accent)
                     .frame(width: 3)
-                    .padding(.vertical, 10)
+                    .padding(.vertical, Theme.row)
                     .padding(.leading, 2)
             }
         }
@@ -269,9 +322,27 @@ private struct LyricsRow: View {
             .font(.system(size: 11.5, weight: .medium, design: .monospaced))
             .foregroundStyle(line.isTimed ? Theme.accent : Color.white.opacity(0.7))
             .frame(width: 58, alignment: .center)
-            .padding(.vertical, 7)
+            .padding(.vertical, Theme.tight)
             .background(Color.white.opacity(0.06), in: Capsule())
             .contentShape(Capsule())
+    }
+
+    /// The two chips that move a stamped line by a tenth of a second, on hover.
+    private func nudge(_ seconds: Double, symbol: String, help: String) -> some View {
+        Button {
+            guard let time = line.start else { return }
+            store.stamp(line.id, at: max(0, time + seconds))
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .bold))
+                .frame(width: 14, height: 14)
+        }
+        .buttonStyle(.glass)
+        .buttonBorderShape(.circle)
+        .controlSize(.small)
+        .disabled(!line.isTimed)
+        .help(help)
+        .accessibilityLabel(help)
     }
 
     private func stampOrSeek() {

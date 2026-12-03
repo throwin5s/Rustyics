@@ -83,7 +83,7 @@ struct HelpView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: Theme.row) {
                 Theme.SectionLabel(text: "Rustyics · Guide")
                 Spacer()
                 Button("Done") { dismiss() }
@@ -92,19 +92,19 @@ struct HelpView: View {
                     .tint(Theme.accent)
                     .keyboardShortcut(.defaultAction)
             }
-            .padding(.horizontal, 22)
-            .padding(.top, 20)
-            .padding(.bottom, 12)
+            .padding(.horizontal, Theme.inset)
+            .padding(.top, Theme.inset)
+            .padding(.bottom, Theme.block)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: Theme.row) {
                     ForEach(blocks) { block in
                         view(for: block)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 22)
-                .padding(.bottom, 22)
+                .padding(.horizontal, Theme.inset)
+                .padding(.bottom, Theme.inset)
             }
             .scrollIndicators(.never)
         }
@@ -124,7 +124,7 @@ struct HelpView: View {
             Text(block.text)
                 .font(.system(size: 14, weight: .semibold, design: .rounded))
                 .foregroundStyle(Theme.accent)
-                .padding(.top, 8)
+                .padding(.top, Theme.tight)
         case .body:
             Text(inline(block.text))
                 .font(.system(size: 12.5, design: .rounded))
@@ -132,7 +132,7 @@ struct HelpView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
         case .bullet:
-            HStack(alignment: .top, spacing: 7) {
+            HStack(alignment: .top, spacing: Theme.tight) {
                 Text("•")
                     .font(.system(size: 12.5, design: .rounded))
                     .foregroundStyle(Theme.accent.opacity(0.8))
@@ -142,21 +142,19 @@ struct HelpView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            .padding(.leading, 2)
         case .code:
             Text(block.text)
                 .font(.system(size: 11.5, design: .monospaced))
                 .foregroundStyle(.white.opacity(0.8))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 9)
+                .padding(.horizontal, Theme.block)
+                .padding(.vertical, Theme.row)
                 .background(.white.opacity(0.06), in: Theme.tile)
         case .rule:
             Rectangle()
                 .fill(.white.opacity(0.08))
                 .frame(height: 1)
-                .padding(.vertical, 4)
         }
     }
 

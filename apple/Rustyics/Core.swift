@@ -76,6 +76,31 @@ enum Core {
         }
     }
 
+    /// The `.lrc` tags the file carries: the names to fill empty fields with,
+    /// and the offset the file was written with.
+    static func tags(fromLRC text: String) -> (title: String?, artist: String?, offsetMs: Int?) {
+        guard let raw = text.withCString({ take(ry_lrc_tags($0)) }) else { return (nil, nil, 0) }
+        let parts = raw.components(separatedBy: "\t")
+        let title = parts[0].isEmpty ? nil : parts[0]
+        let artist = parts.count > 1 && !parts[1].isEmpty ? parts[1] : nil
+        let offset = parts.count > 2 ? Int(parts[2]) : nil
+        return (title, artist, offset)
+    }
+
+    /// Reads a lyric file the way people actually saved it: UTF-8, the UTF-16 a
+    /// Windows editor writes, or one of the legacy 8-bit pages old `.lrc` files
+    /// use. Never fails on a file that exists.
+    static func readText(at url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        if data.starts(with: [0xFF, 0xFE]),
+           let text = String(data: data, encoding: .utf16LittleEndian) { return text }
+        if data.starts(with: [0xFE, 0xFF]),
+           let text = String(data: data, encoding: .utf16BigEndian) { return text }
+        return String(data: data, encoding: .utf8)
+            ?? String(data: data, encoding: .windowsCP1252)
+            ?? String(data: data, encoding: .isoLatin1)
+    }
+
     // MARK: Waveform
 
     /// Decodes `url` with AVFoundation in chunks and asks the core for `buckets`
@@ -114,7 +139,8 @@ enum Core {
         return peaks
     }
 
-    // shortcut: analyzes only the first two minutes; use a full-track analyzer if longer coverage is needed.
+    // Analyzes the whole track: tempo and key do not change after the intro, and
+    // reading to the end costs only a pass over the decoded samples.
     static func analyze(at url: URL) -> (bpm: Double?, key: String?) {
         guard let file = try? AVAudioFile(forReading: url) else { return (nil, nil) }
         let format = file.processingFormat
@@ -129,7 +155,7 @@ enum Core {
         var previous = [Float](repeating: 0, count: size / 2)
         var onsets: [Double] = []
         var chroma = [Double](repeating: 0, count: 12)
-        let limit = min(file.length, AVAudioFramePosition(rate * 120))
+        let limit = file.length
         while file.framePosition + AVAudioFramePosition(size) <= limit {
             do { try file.read(into: buffer, frameCount: AVAudioFrameCount(size)) } catch { return (nil, nil) }
             guard buffer.frameLength == size, let channels = buffer.floatChannelData else { return (nil, nil) }
@@ -178,6 +204,9 @@ enum Core {
                 for lag in low...high {
                     var score = 0.0
                     for i in lag..<centered.count { score += centered[i] * centered[i - lag] }
+                    // Divide by the overlap, or every shorter lag wins just by
+                    // having more terms to add.
+                    score /= Double(centered.count - lag)
                     if score > best { best = score; estimatedBPM = 60 * frameRate / Double(lag) }
                 }
             }

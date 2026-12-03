@@ -3,7 +3,9 @@ import Foundation
 /// One line of the sheet. `start` stays `nil` until the line is stamped with a
 /// time, which is the one thing an `.lrc` export needs.
 struct LyricLine: Identifiable, Hashable, Codable, Sendable {
-    var id = UUID()
+    /// Opaque, and shared with the Windows app: it accepts whatever id it wrote,
+    /// so a sheet can cross between the two apps without losing a line.
+    var id = UUID().uuidString
     var text: String
     var start: Double?
 
@@ -25,6 +27,7 @@ struct SongFile: Codable, Sendable {
     var musicalKey: String?
     var firstBeat: Double?
     var offsetMs = 0
+    var notes: String?
     var audioPath: String?
     var projectPath: String?
     var playhead: Double = 0
@@ -33,7 +36,7 @@ struct SongFile: Codable, Sendable {
 
 /// What a saved project folder holds: `project.json` with the sheet and the name
 /// of the beat copy beside it, plus `lyrics.lrc` for anything else to read.
-struct ProjectFile: Codable, Sendable {
+struct ProjectFile: Codable, Sendable, Equatable {
     var version = 1
     var title = ""
     var artist = ""
@@ -41,6 +44,7 @@ struct ProjectFile: Codable, Sendable {
     var musicalKey: String?
     var firstBeat: Double?
     var offsetMs = 0
+    var notes: String?
     var audioFile: String?
     var playhead: Double = 0
     var lines: [LyricLine] = []

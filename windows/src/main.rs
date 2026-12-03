@@ -50,6 +50,7 @@ enum Confirm {
     AutoTime,
     ClearTimes,
     Import(PathBuf),
+    ExportUntimed,
     OpenAnother,
 }
 
@@ -61,11 +62,6 @@ enum RowAction {
     Delete(usize),
     EditTime(usize),
     AddAfter(usize),
-}
-
-struct Undo {
-    label: &'static str,
-    lines: Vec<LyricLine>,
 }
 
 struct App {
@@ -87,6 +83,9 @@ struct App {
     artist: String,
     bpm: String,
     musical_key: String,
+    /// The Mac's ideas pad. Windows has no editor for it, but it carries the
+    /// text through a save.
+    notes: String,
     first_beat: Option<f64>,
     offset_ms: i64,
     lines: Vec<LyricLine>,
@@ -108,18 +107,18 @@ struct App {
 
     dirty: bool,
     last_change: Option<Instant>,
-    undo: Vec<Undo>,
+    undo: Vec<Vec<LyricLine>>,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         configure(&cc.egui_ctx);
-        let player = match audio::Player::new() {
-            Ok(player) => Some(player),
-            Err(message) => {
-                eprintln!("{message}");
-                None
-            }
+        let (player, player_error) = match audio::Player::new() {
+            Ok(player) => (Some(player), None),
+            Err(message) => (
+                None,
+                Some(format!("Audio output is unavailable: {message}")),
+            ),
         };
         let mut app = Self {
             player,
@@ -139,6 +138,7 @@ impl App {
             artist: String::new(),
             bpm: String::new(),
             musical_key: String::new(),
+            notes: String::new(),
             first_beat: None,
             offset_ms: 0,
             lines: Vec::new(),
@@ -153,7 +153,7 @@ impl App {
             focus_line: None,
             editing_time: None,
             confirm: None,
-            error: None,
+            error: player_error,
             show_guide: false,
             dirty: false,
             last_change: None,
@@ -175,7 +175,10 @@ impl App {
     }
 
     fn timed_count(&self) -> usize {
-        self.lines.iter().filter(|line| line.start.is_some()).count()
+        self.lines
+            .iter()
+            .filter(|line| line.start.is_some())
+            .count()
     }
 
     fn untimed_written_count(&self) -> usize {
@@ -189,7 +192,10 @@ impl App {
         self.lines
             .iter()
             .enumerate()
-            .filter(|(_, line)| line.start.is_some_and(|start| start <= self.playhead + 0.05))
+            .filter(|(_, line)| {
+                line.start
+                    .is_some_and(|start| start <= self.playhead + 0.05)
+            })
             .max_by(|left, right| {
                 left.1
                     .start
@@ -208,26 +214,26 @@ impl App {
         }
     }
 
+    fn notes_to_save(&self) -> Option<String> {
+        (!self.notes.is_empty()).then(|| self.notes.clone())
+    }
+
     fn mark_dirty(&mut self) {
         self.dirty = true;
         self.last_change = Some(Instant::now());
     }
 
-    fn push_undo(&mut self, label: &'static str) {
-        self.undo.push(Undo {
-            label,
-            lines: self.lines.clone(),
-        });
+    fn push_undo(&mut self) {
+        self.undo.push(self.lines.clone());
         if self.undo.len() > 50 {
             self.undo.remove(0);
         }
     }
 
     fn undo(&mut self) {
-        if let Some(entry) = self.undo.pop() {
-            self.lines = entry.lines;
+        if let Some(lines) = self.undo.pop() {
+            self.lines = lines;
             self.mark_dirty();
-            self.error = Some(format!("Undid {}.", entry.label.to_lowercase()));
         }
     }
 
@@ -235,11 +241,13 @@ impl App {
 
     fn set_time(&mut self, index: usize, time: Option<f64>) {
         let target = time.map(|value| (value.max(0.0) * 100.0).round() / 100.0);
-        let Some(line) = self.lines.get(index) else { return };
+        let Some(line) = self.lines.get(index) else {
+            return;
+        };
         if line.start == target {
             return;
         }
-        self.push_undo("Change timestamp");
+        self.push_undo();
         self.lines[index].start = target;
         self.mark_dirty();
     }
@@ -265,7 +273,7 @@ impl App {
         if index >= self.lines.len() {
             return;
         }
-        self.push_undo("Delete line");
+        self.push_undo();
         self.lines.remove(index);
         self.mark_dirty();
     }
@@ -274,7 +282,7 @@ impl App {
         if self.timed_count() == 0 {
             return;
         }
-        self.push_undo("Clear timestamps");
+        self.push_undo();
         for line in &mut self.lines {
             line.start = None;
         }
@@ -308,7 +316,7 @@ impl App {
             self.error = Some("Could not spread the lines across this track.".to_string());
             return;
         }
-        self.push_undo("Auto-time");
+        self.push_undo();
         for (slot, index) in indices.iter().enumerate() {
             self.lines[*index].start = timed[slot].start;
         }
@@ -316,19 +324,20 @@ impl App {
     }
 
     fn import_lrc(&mut self, path: &PathBuf) {
-        let text = match std::fs::read_to_string(path) {
+        let text = match project::read_text(path) {
             Ok(text) => text,
-            Err(error) => {
-                self.error = Some(format!("Could not open {}: {error}", path.display()));
+            Err(message) => {
+                self.error = Some(message);
                 return;
             }
         };
+        let tags = lrc::tags(&text);
         let parsed = lrc::parse_doc(&lrc::from_lrc(&text));
         if parsed.is_empty() {
             self.error = Some(format!("{} has no timed lines in it.", path.display()));
             return;
         }
-        self.push_undo("Import lyrics");
+        self.push_undo();
         self.lines = parsed
             .into_iter()
             .map(|line| LyricLine {
@@ -337,6 +346,21 @@ impl App {
                 start: line.start,
             })
             .collect();
+        // The tags the app writes come back: fill empty names, and keep an
+        // offset the file carries.
+        if self.title.trim().is_empty() {
+            if let Some(title) = &tags.title {
+                self.title = title.clone();
+            }
+        }
+        if self.artist.trim().is_empty() {
+            if let Some(artist) = &tags.artist {
+                self.artist = artist.clone();
+            }
+        }
+        if let Some(offset) = tags.offset_ms {
+            self.offset_ms = offset;
+        }
         self.mark_dirty();
     }
 
@@ -357,7 +381,22 @@ impl App {
             self.error = Some("Add a timestamp before exporting.".to_string());
             return;
         }
-        let name = format!("{}.lrc", if self.title.trim().is_empty() { "Lyrics" } else { self.title.trim() });
+        if self.untimed_written_count() > 0 {
+            self.confirm = Some(Confirm::ExportUntimed);
+            return;
+        }
+        self.write_lrc();
+    }
+
+    fn write_lrc(&mut self) {
+        let name = format!(
+            "{}.lrc",
+            if self.title.trim().is_empty() {
+                "Lyrics"
+            } else {
+                self.title.trim()
+            }
+        );
         let Some(path) = rfd::FileDialog::new()
             .set_title("Export lyrics")
             .set_file_name(name)
@@ -404,7 +443,7 @@ impl App {
             self.first_beat = None;
             self.taps.clear();
         }
-        if let Some(player) = &self.player {
+        if let Some(player) = &mut self.player {
             player.unload();
         }
         let (sender, receiver) = channel();
@@ -417,7 +456,9 @@ impl App {
     }
 
     fn poll_load(&mut self) {
-        let Some(receiver) = &self.load_rx else { return };
+        let Some(receiver) = &self.load_rx else {
+            return;
+        };
         let received = match receiver.try_recv() {
             Ok(value) => Some(value),
             Err(TryRecvError::Empty) => None,
@@ -427,7 +468,9 @@ impl App {
                 return;
             }
         };
-        let Some((token, _path, result)) = received else { return };
+        let Some((token, _path, result)) = received else {
+            return;
+        };
         self.load_rx = None;
         self.loading = false;
         if token != self.load_token {
@@ -438,8 +481,12 @@ impl App {
                 self.duration = loaded.track.duration;
                 self.peaks = loaded.peaks;
                 self.track = Some(loaded.track.clone());
-                if let Some(player) = &self.player {
+                if let Some(player) = &mut self.player {
                     player.load(loaded.track);
+                }
+                self.error = None;
+                if let Some(warning) = loaded.warning {
+                    self.error = Some(warning);
                 }
                 if self.title.trim().is_empty() {
                     if let Some(name) = self
@@ -478,7 +525,7 @@ impl App {
         self.analyzing = false;
         self.analysis_rx = None;
         self.pending_seek = None;
-        if let Some(player) = &self.player {
+        if let Some(player) = &mut self.player {
             player.unload();
         }
         self.track = None;
@@ -521,6 +568,7 @@ impl App {
             artist,
             bpm,
             musical_key,
+            notes,
             first_beat,
             offset_ms,
             audio_file,
@@ -532,6 +580,7 @@ impl App {
         self.artist = artist;
         self.bpm = bpm.unwrap_or_default();
         self.musical_key = musical_key.unwrap_or_default();
+        self.notes = notes.unwrap_or_default();
         self.first_beat = first_beat;
         self.offset_ms = offset_ms;
         self.lines = lines;
@@ -587,14 +636,21 @@ impl App {
             title: self.title.clone(),
             artist: self.artist.clone(),
             bpm: (!self.bpm.trim().is_empty()).then(|| self.bpm.trim().to_string()),
-            musical_key: (!self.musical_key.trim().is_empty()).then(|| self.musical_key.trim().to_string()),
+            musical_key: (!self.musical_key.trim().is_empty())
+                .then(|| self.musical_key.trim().to_string()),
+            notes: self.notes_to_save(),
             first_beat: self.first_beat,
             offset_ms: self.offset_ms,
             audio_file: None,
             playhead: self.playhead,
             lines: self.lines.clone(),
         };
-        match project::write_project(&folder, project_file, self.audio_path.as_deref(), Some(self.lrc_text())) {
+        match project::write_project(
+            &folder,
+            project_file,
+            self.audio_path.as_deref(),
+            Some(self.lrc_text()),
+        ) {
             Ok(beat) => {
                 if let Some(beat) = beat {
                     self.audio_path = Some(beat);
@@ -614,11 +670,19 @@ impl App {
             title: self.title.clone(),
             artist: self.artist.clone(),
             bpm: (!self.bpm.trim().is_empty()).then(|| self.bpm.trim().to_string()),
-            musical_key: (!self.musical_key.trim().is_empty()).then(|| self.musical_key.trim().to_string()),
+            musical_key: (!self.musical_key.trim().is_empty())
+                .then(|| self.musical_key.trim().to_string()),
+            notes: self.notes_to_save(),
             first_beat: self.first_beat,
             offset_ms: self.offset_ms,
-            audio_path: self.audio_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
-            project_path: self.project_path.as_ref().map(|path| path.to_string_lossy().into_owned()),
+            audio_path: self
+                .audio_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
+            project_path: self
+                .project_path
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned()),
             playhead: self.playhead,
             lines: self.lines.clone(),
         };
@@ -626,11 +690,14 @@ impl App {
     }
 
     fn restore_session(&mut self) {
-        let Some(session) = project::load_session() else { return };
+        let Some(session) = project::load_session() else {
+            return;
+        };
         self.title = session.title;
         self.artist = session.artist;
         self.bpm = session.bpm.unwrap_or_default();
         self.musical_key = session.musical_key.unwrap_or_default();
+        self.notes = session.notes.unwrap_or_default();
         self.first_beat = session.first_beat;
         self.offset_ms = session.offset_ms;
         self.lines = session.lines;
@@ -638,7 +705,11 @@ impl App {
             .project_path
             .map(PathBuf::from)
             .filter(|path| path.is_dir());
-        if let Some(path) = session.audio_path.map(PathBuf::from).filter(|path| path.is_file()) {
+        if let Some(path) = session
+            .audio_path
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+        {
             self.begin_attach(path, false, Some(session.playhead));
         }
     }
@@ -655,7 +726,11 @@ impl App {
 
     fn toggle_play(&mut self) {
         {
-            let Some(player) = &self.player else { return };
+            let Some(player) = &self.player else {
+                self.error =
+                    Some("Audio output is unavailable, so playback cannot start.".to_string());
+                return;
+            };
             if player.is_playing() {
                 player.pause();
                 self.was_playing = false;
@@ -678,6 +753,16 @@ impl App {
 
     fn advance_playback(&mut self) {
         let Some(player) = &self.player else { return };
+        if player.take_failure() {
+            self.error = Some(
+                "Playback stopped: the temporary audio could not be read. Re-attach the beat to try again."
+                    .to_string(),
+            );
+            // A read error is not the end of the track: keep the last position
+            // and do not persist it as finished.
+            self.was_playing = false;
+            return;
+        }
         if self.track.is_none() {
             return;
         }
@@ -739,7 +824,12 @@ impl App {
         if self.taps.len() < 2 {
             return;
         }
-        let interval = self.taps.last().unwrap().duration_since(self.taps[0]).as_secs_f64()
+        let interval = self
+            .taps
+            .last()
+            .unwrap()
+            .duration_since(self.taps[0])
+            .as_secs_f64()
             / (self.taps.len() - 1) as f64;
         if interval <= 0.0 {
             return;
@@ -752,7 +842,9 @@ impl App {
     }
 
     fn analyze(&mut self) {
-        let Some(track) = self.track.clone() else { return };
+        let Some(track) = self.track.clone() else {
+            return;
+        };
         if self.analyzing {
             return;
         }
@@ -769,7 +861,9 @@ impl App {
     }
 
     fn poll_analysis(&mut self) {
-        let Some(receiver) = &self.analysis_rx else { return };
+        let Some(receiver) = &self.analysis_rx else {
+            return;
+        };
         let received = match receiver.try_recv() {
             Ok(value) => Some(value),
             Err(TryRecvError::Empty) => None,
@@ -779,7 +873,9 @@ impl App {
                 return;
             }
         };
-        let Some((token, result)) = received else { return };
+        let Some((token, result)) = received else {
+            return;
+        };
         self.analysis_rx = None;
         if token != self.analysis_token {
             return;
@@ -805,17 +901,28 @@ impl App {
     // MARK: - Frame
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // A dialog has the keyboard while it is open.
+        if self.confirm.is_some()
+            || self.show_guide
+            || self.error.is_some()
+            || self.editing_time.is_some()
+        {
+            return;
+        }
         let typing = ctx.wants_keyboard_input();
         let (space, stamp, save, open, undo, left, right, guide) = ctx.input(|input| {
+            // A plain key never fires with a modifier: Ctrl+S must save, not
+            // stamp.
+            let plain = input.modifiers.is_none();
             (
-                !typing && input.key_pressed(Key::Space),
-                !typing && input.key_pressed(Key::S),
+                !typing && plain && input.key_pressed(Key::Space),
+                !typing && plain && input.key_pressed(Key::S),
                 input.modifiers.command && input.key_pressed(Key::S),
                 input.modifiers.command && input.key_pressed(Key::O),
                 !typing && input.modifiers.command && input.key_pressed(Key::Z),
-                !typing && input.key_pressed(Key::ArrowLeft),
-                !typing && input.key_pressed(Key::ArrowRight),
-                !typing && input.key_pressed(Key::H),
+                !typing && plain && input.key_pressed(Key::ArrowLeft),
+                !typing && plain && input.key_pressed(Key::ArrowRight),
+                !typing && plain && input.key_pressed(Key::H),
             )
         });
         if space {
@@ -900,16 +1007,12 @@ impl App {
             .show(ctx, |ui| self.sidebar(ui));
 
         egui::CentralPanel::default()
-            .frame(
-                egui::Frame::default()
-                    .fill(BG)
-                    .inner_margin(Margin {
-                        left: 0,
-                        right: 20,
-                        top: 4,
-                        bottom: 4,
-                    }),
-            )
+            .frame(egui::Frame::default().fill(BG).inner_margin(Margin {
+                left: 0,
+                right: 20,
+                top: 4,
+                bottom: 4,
+            }))
             .show(ctx, |ui| self.sheet(ui));
 
         self.confirmation_window(ctx);
@@ -917,7 +1020,10 @@ impl App {
         self.guide_window(ctx);
         self.timestamp_window(ctx);
 
-        let playing = self.player.as_ref().is_some_and(|player| player.is_playing());
+        let playing = self
+            .player
+            .as_ref()
+            .is_some_and(|player| player.is_playing());
         if playing || self.last_change.is_some() || self.loading || self.analyzing {
             ctx.request_repaint_after(Duration::from_millis(33));
         }
@@ -955,8 +1061,10 @@ impl App {
                 };
                 if ui
                     .add(
-                        egui::Button::new(RichText::new(attach).color(Color32::from_rgb(8, 14, 26)))
-                            .fill(ACCENT),
+                        egui::Button::new(
+                            RichText::new(attach).color(Color32::from_rgb(8, 14, 26)),
+                        )
+                        .fill(ACCENT),
                     )
                     .clicked()
                 {
@@ -1002,11 +1110,20 @@ impl App {
             ui.horizontal(|ui| {
                 if loading {
                     ui.spinner();
-                    ui.label(RichText::new("Reading the waveform…").size(12.0).color(MUTED));
+                    ui.label(
+                        RichText::new("Reading the waveform…")
+                            .size(12.0)
+                            .color(MUTED),
+                    );
                 } else if let Some(name) = &audio_name {
                     ui.label(RichText::new(name).size(13.0).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(lrc::format_time(duration, false)).monospace().size(11.0).color(MUTED));
+                        ui.label(
+                            RichText::new(lrc::format_time(duration, false))
+                                .monospace()
+                                .size(11.0)
+                                .color(MUTED),
+                        );
                     });
                 } else {
                     ui.label(RichText::new("No audio attached").size(12.0).color(MUTED));
@@ -1030,6 +1147,17 @@ impl App {
             ui.columns(2, |columns| {
                 changed |= field(&mut columns[0], "BPM", &mut self.bpm);
                 changed |= field(&mut columns[1], "Key", &mut self.musical_key);
+            });
+            ui.horizontal(|ui| {
+                section(ui, "OFFSET");
+                let mut offset = self.offset_ms;
+                if ui
+                    .add(egui::DragValue::new(&mut offset).speed(1.0).suffix(" ms"))
+                    .changed()
+                {
+                    self.offset_ms = offset;
+                    self.mark_dirty();
+                }
             });
             if changed {
                 self.mark_dirty();
@@ -1073,9 +1201,7 @@ impl App {
                 {
                     self.analyze();
                 }
-                if self.first_beat.is_some()
-                    && ui.button("Clear first beat").clicked()
-                {
+                if self.first_beat.is_some() && ui.button("Clear first beat").clicked() {
                     self.first_beat = None;
                     self.mark_dirty();
                 }
@@ -1184,9 +1310,13 @@ impl App {
                     .strong(),
                 );
                 ui.label(
-                    RichText::new(if self.dirty { "Unsaved changes" } else { "Saved" })
-                        .size(11.0)
-                        .color(MUTED),
+                    RichText::new(if self.dirty {
+                        "Unsaved changes"
+                    } else {
+                        "Saved"
+                    })
+                    .size(11.0)
+                    .color(MUTED),
                 );
             } else {
                 ui.label(RichText::new("Not saved as a project yet").size(12.5));
@@ -1230,7 +1360,10 @@ impl App {
                     Color32::from_rgba_unmultiplied(255, 255, 255, 64)
                 };
                 painter.line_segment(
-                    [egui::pos2(x, middle - height), egui::pos2(x, middle + height)],
+                    [
+                        egui::pos2(x, middle - height),
+                        egui::pos2(x, middle + height),
+                    ],
                     Stroke::new(1.0_f32, color),
                 );
             }
@@ -1242,7 +1375,10 @@ impl App {
                     let alpha = if count % 4 == 0 { 80 } else { 30 };
                     painter.line_segment(
                         [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-                        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, alpha)),
+                        Stroke::new(
+                            1.0_f32,
+                            Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+                        ),
                     );
                     time += beat;
                     count += 1;
@@ -1538,7 +1674,10 @@ impl App {
     fn transport(&mut self, ui: &mut egui::Ui) {
         let duration = self.duration;
         let has_audio = self.track.is_some();
-        let playing = self.player.as_ref().is_some_and(|player| player.is_playing());
+        let playing = self
+            .player
+            .as_ref()
+            .is_some_and(|player| player.is_playing());
         let next_untimed = self.lines.iter().position(|line| line.start.is_none());
 
         egui::Frame::default()
@@ -1599,7 +1738,11 @@ impl App {
                             .color(MUTED),
                     );
 
-                    let loop_text = if self.loop_end.is_some() { "Loop on" } else { "Loop" };
+                    let loop_text = if self.loop_end.is_some() {
+                        "Loop on"
+                    } else {
+                        "Loop"
+                    };
                     ui.add_enabled_ui(has_audio, |ui| {
                         ui.menu_button(loop_text, |ui| {
                             if ui.button("Set loop start at playhead").clicked() {
@@ -1612,7 +1755,10 @@ impl App {
                                     if self.playhead > start {
                                         self.loop_end = Some(self.playhead);
                                     } else {
-                                        self.error = Some("Set the start first, then choose an end after it.".to_string());
+                                        self.error = Some(
+                                            "Set the start first, then choose an end after it."
+                                                .to_string(),
+                                        );
                                     }
                                 } else {
                                     self.error = Some("Set the loop start first.".to_string());
@@ -1620,13 +1766,17 @@ impl App {
                                 ui.close_menu();
                             }
                             ui.separator();
-                            let bars_ready = self.beat_length().is_some() && self.first_beat.is_some();
+                            let bars_ready =
+                                self.beat_length().is_some() && self.first_beat.is_some();
                             for bars in [1u32, 2, 4, 8] {
                                 let label = format!(
                                     "Loop {bars} bar{} from current bar (4/4)",
                                     if bars == 1 { "" } else { "s" }
                                 );
-                                if ui.add_enabled(bars_ready, egui::Button::new(label)).clicked() {
+                                if ui
+                                    .add_enabled(bars_ready, egui::Button::new(label))
+                                    .clicked()
+                                {
                                     self.start_loop(bars);
                                     ui.close_menu();
                                 }
@@ -1676,7 +1826,9 @@ impl App {
     // MARK: - Dialogs
 
     fn confirmation_window(&mut self, ctx: &egui::Context) {
-        let Some(confirm) = self.confirm.clone() else { return };
+        let Some(confirm) = self.confirm.clone() else {
+            return;
+        };
         let (title, message, accept) = match &confirm {
             Confirm::AutoTime => (
                 "Replace existing timestamps?",
@@ -1692,6 +1844,11 @@ impl App {
                 "Replace the current lyric sheet?",
                 "Importing replaces the current lines and their timestamps.",
                 "Choose file and import",
+            ),
+            Confirm::ExportUntimed => (
+                "Some lines are untimed",
+                "Written lines without a timestamp will not be exported.",
+                "Export timed lines",
             ),
             Confirm::OpenAnother => (
                 "Open another project?",
@@ -1723,6 +1880,7 @@ impl App {
                 Confirm::AutoTime => self.auto_time(),
                 Confirm::ClearTimes => self.clear_times(),
                 Confirm::Import(path) => self.import_lrc(&path),
+                Confirm::ExportUntimed => self.write_lrc(),
                 Confirm::OpenAnother => self.choose_project(),
             }
         } else if cancelled {
@@ -1731,7 +1889,9 @@ impl App {
     }
 
     fn error_window(&mut self, ctx: &egui::Context) {
-        let Some(message) = self.error.clone() else { return };
+        let Some(message) = self.error.clone() else {
+            return;
+        };
         let mut dismiss = false;
         egui::Window::new("Rustyics")
             .collapsible(false)
@@ -1802,7 +1962,9 @@ impl App {
     }
 
     fn timestamp_window(&mut self, ctx: &egui::Context) {
-        let Some((_id, text)) = &mut self.editing_time else { return };
+        let Some((_id, text)) = &mut self.editing_time else {
+            return;
+        };
         let mut apply = false;
         let mut cancel = false;
         egui::Window::new("Timestamp in seconds")
@@ -1810,7 +1972,11 @@ impl App {
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new("Seconds from the start of the track.").size(11.5).color(MUTED));
+                ui.label(
+                    RichText::new("Seconds from the start of the track.")
+                        .size(11.5)
+                        .color(MUTED),
+                );
                 ui.add(egui::TextEdit::singleline(text).desired_width(160.0));
                 ui.horizontal(|ui| {
                     if ui.button("Set").clicked() {
@@ -1822,7 +1988,9 @@ impl App {
                 });
             });
         if apply {
-            let Some((id, text)) = self.editing_time.take() else { return };
+            let Some((id, text)) = self.editing_time.take() else {
+                return;
+            };
             match text.trim().parse::<f64>() {
                 Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => {
                     if let Some(index) = self.lines.iter().position(|line| line.id == id) {
@@ -1868,11 +2036,23 @@ fn configure(ctx: &egui::Context) {
     style.spacing.button_padding = egui::vec2(9.0, 5.0);
     style.spacing.interact_size = egui::vec2(30.0, 24.0);
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(24.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(24.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(13.5, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(12.5, FontFamily::Proportional)),
-        (TextStyle::Small, FontId::new(11.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(11.5, FontFamily::Monospace)),
+        (
+            TextStyle::Button,
+            FontId::new(12.5, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(11.5, FontFamily::Monospace),
+        ),
     ]
     .into();
     ctx.set_style(style);
@@ -1889,12 +2069,7 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn section(ui: &mut egui::Ui, text: &str) {
-    ui.label(
-        RichText::new(text)
-            .size(10.0)
-            .strong()
-            .color(MUTED),
-    );
+    ui.label(RichText::new(text).size(10.0).strong().color(MUTED));
 }
 
 fn field(ui: &mut egui::Ui, label: &str, value: &mut String) -> bool {

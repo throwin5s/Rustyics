@@ -32,6 +32,9 @@ final class SongStore {
     var lines: [LyricLine] = []
     var followsPlayhead = true
 
+    /// The ideas pad: hooks and lines to try, kept with the project.
+    var notes = ""
+
     /// The project folder this sheet was last saved to, if any.
     private(set) var projectURL: URL?
 
@@ -40,6 +43,12 @@ final class SongStore {
     var loopStart: Double?
     var loopEnd: Double?
     private var savedSnapshot: Data?
+    /// The row whose text is being typed, so one edit session is one undo step.
+    private var typingBurst: LyricLine.ID?
+    /// When the last keystroke landed, so a long pause starts a new history entry.
+    private var lastTextEdit: Date?
+    /// The earlier texts of every line, kept beside the session.
+    let history = LineHistory()
     private var waveformGeneration = UUID()
     private var player: AVAudioPlayer?
     private var ticker: Task<Void, Never>?
@@ -60,14 +69,41 @@ final class SongStore {
         lines.filter { $0.start == nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
     }
 
+    /// The one place a saved project is built, so a new field cannot be added
+    /// to a save and forgotten in the snapshot.
+    private func projectFile(playhead: Double) -> ProjectFile {
+        ProjectFile(
+            title: title,
+            artist: artist,
+            bpm: bpm.isEmpty ? nil : bpm,
+            musicalKey: musicalKey.isEmpty ? nil : musicalKey,
+            firstBeat: firstBeat,
+            offsetMs: offsetMs,
+            notes: notes.isEmpty ? nil : notes,
+            audioFile: audioURL?.lastPathComponent,
+            playhead: playhead,
+            lines: lines
+        )
+    }
+
     private var projectSnapshot: Data? {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
-        return try? encoder.encode(ProjectFile(title: title, artist: artist, bpm: bpm.isEmpty ? nil : bpm, musicalKey: musicalKey.isEmpty ? nil : musicalKey, firstBeat: firstBeat, offsetMs: offsetMs,
-                                               audioFile: audioURL?.lastPathComponent, playhead: 0, lines: lines))
+        return try? encoder.encode(projectFile(playhead: 0))
     }
 
-    var hasUnsavedChanges: Bool { projectSnapshot != savedSnapshot }
+    var hasUnsavedChanges: Bool {
+        // A fresh launch has nothing to lose, so it should not warn about
+        // unsaved changes before the first edit.
+        if savedSnapshot == nil && !hasWork { return false }
+        return projectSnapshot != savedSnapshot
+    }
+
+    /// Whether the project differs from the empty one a launch starts with, so
+    /// a fresh launch is not mistaken for a session with unsaved work.
+    private var hasWork: Bool {
+        projectFile(playhead: 0) != ProjectFile()
+    }
 
     var timedCount: Int { lines.filter { $0.start != nil }.count }
 
@@ -179,6 +215,201 @@ final class SongStore {
         seek(to: start)
     }
 
+    /// How much audio plays before a loop's first bar when it starts: the
+    /// *Lead-in* setting. The store owns it, so the panel and playback cannot
+    /// disagree, and it survives the next launch in the defaults.
+    private var storedLeadIn = UserDefaults.standard.double(forKey: Preference.loopLeadIn)
+
+    var leadIn: Double {
+        get { storedLeadIn }
+        set {
+            let value = max(0, newValue)
+            storedLeadIn = value
+            UserDefaults.standard.set(value, forKey: Preference.loopLeadIn)
+        }
+    }
+
+    /// `Bars 12–13` for the loop, when a tempo and a first downbeat are known.
+    var loopBarRange: String? {
+        // A loop that starts before the first downbeat is not on the bar grid,
+        // so it is described by its times rather than by a bar that is not there.
+        guard let start = loopStart, let end = loopEnd, end > start,
+              let beat = beatLength, let origin = firstBeat, start >= origin else { return nil }
+        let bar = beat * 4
+        let first = Int(floor((start - origin) / bar)) + 1
+        let last = max(first, Int(ceil((end - origin) / bar)))
+        return first == last ? "Bar \(first)" : "Bars \(first)–\(last)"
+    }
+
+    /// `0:24.10–0:28.10` for the loop.
+    var loopTimes: String? {
+        guard let start = loopStart, let end = loopEnd, end > start else { return nil }
+        return "\(Core.formatTime(start, hundredths: true))–\(Core.formatTime(end, hundredths: true))"
+    }
+
+    /// How the loop reads in one line, for the panel: bars when it sits on the
+    /// grid, times otherwise.
+    var loopDescription: String? {
+        guard let times = loopTimes else { return nil }
+        guard let range = loopBarRange else { return times }
+        return "\(range) · \(times)"
+    }
+
+    // MARK: - Bars and lyrics
+
+    /// Four beats: what a bar means here. Nil until a usable BPM is set.
+    var barLength: Double? {
+        guard let beat = beatLength, beat > 0 else { return nil }
+        return beat * 4
+    }
+
+    /// The start of the bar that contains `time`, on the sheet's bar grid.
+    func barStart(containing time: Double) -> Double? {
+        guard let bar = barLength, let origin = firstBeat else { return nil }
+        guard time > origin else { return origin }
+        return origin + floor((time - origin) / bar) * bar
+    }
+
+    /// 1-based bar number for a time, when the grid is known.
+    func barNumber(at time: Double) -> Int? {
+        guard let bar = barLength, let origin = firstBeat, time >= origin else { return nil }
+        return Int(floor((time - origin) / bar)) + 1
+    }
+
+    /// One definition of a written lyric: text, and a time. Everything that
+    /// marks, counts or ticks bars reads this, so clearing a line stops its mark.
+    var writtenLines: [LyricLine] {
+        lines.filter { line in
+            line.start != nil && !line.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// Bars that already hold at least one written line, lowest first.
+    var lyricBars: [Int] {
+        guard let bar = barLength, let origin = firstBeat else { return [] }
+        var numbers = Set<Int>()
+        for line in writtenLines {
+            guard let start = line.start, start >= origin else { continue }
+            numbers.insert(Int(floor((start - origin) / bar)) + 1)
+        }
+        return numbers.sorted()
+    }
+
+    /// How many written lines a 1-based bar holds.
+    func lineCount(inBar number: Int) -> Int {
+        guard let bar = barLength, let origin = firstBeat else { return 0 }
+        let start = origin + Double(max(number, 1) - 1) * bar
+        return writtenLines.reduce(0) { count, line in
+            guard let time = line.start else { return count }
+            return count + (time >= start && time < start + bar ? 1 : 0)
+        }
+    }
+
+    /// How many written lines fall inside the loop.
+    var loopLineCount: Int {
+        guard let loopStart, let loopEnd, loopEnd > loopStart else { return 0 }
+        return writtenLines.reduce(0) { count, line in
+            guard let time = line.start else { return count }
+            return count + (time >= loopStart && time < loopEnd ? 1 : 0)
+        }
+    }
+
+    /// The first written line in a bar, for menus that name what a bar holds.
+    func firstLineText(inBar number: Int) -> String? {
+        guard let bar = barLength, let origin = firstBeat else { return nil }
+        let start = origin + Double(max(number, 1) - 1) * bar
+        return writtenLines
+            .filter { line in
+                guard let time = line.start else { return false }
+                return time >= start && time < start + bar
+            }
+            .min { ($0.start ?? 0) < ($1.start ?? 0) }?
+            .text
+    }
+
+    /// The explicit version of what writing during a loop does: put a line in
+    /// the bar being practised, without waiting for the next keystroke.
+    func dedicateToLoopBar(_ id: LyricLine.ID) {
+        guard let index = lines.firstIndex(where: { $0.id == id }),
+              let bar = barForWrittenLine,
+              lines[index].start != bar else { return }
+        recordLinesUndo("Put in Bar")
+        lines[index].start = bar
+        typingBurst = nil
+        lastTextEdit = nil
+        persistSoon()
+    }
+
+    /// Sets the loop to one whole bar, by its 1-based number.
+    func loopBar(_ number: Int) {
+        guard let bar = barLength, let origin = firstBeat, duration > 0 else { return }
+        let start = origin + Double(max(number, 1) - 1) * bar
+        guard start < duration else { return }
+        loopStart = start
+        loopEnd = min(start + bar, duration)
+        seek(to: start)
+    }
+
+    /// Whether the playhead is inside the set loop: doing the loop right now.
+    private var playheadInsideLoop: Bool {
+        guard let start = loopStart, let end = loopEnd, end > start else { return false }
+        return playhead >= start && playhead < end
+    }
+
+    /// Where a line written during a loop belongs: the bar under the playhead
+    /// while it is inside the loop, otherwise the loop's first bar. This is what
+    /// ties lyrics written while looping to the bars being practised.
+    private var barForWrittenLine: Double? {
+        guard let start = loopStart, let end = loopEnd, end > start else { return nil }
+        let anchor = playheadInsideLoop ? playhead : start
+        let snapped = barStart(containing: anchor) ?? anchor
+        // The loop can begin or end off the bar grid (start/end at the playhead),
+        // and a loop can sit before the first downbeat. A line written in the
+        // loop must still land inside it, or it could never play with its bars.
+        return (snapped >= start && snapped < end) ? snapped : start
+    }
+
+    /// Moves the loop by whole bars without changing how long it is.
+    func shiftLoop(bars: Int) {
+        guard let start = loopStart, let end = loopEnd, end > start else {
+            errorMessage = "Set a loop first, then move it by bars."
+            return
+        }
+        guard let beat = beatLength else {
+            errorMessage = "Set a BPM to move the loop by bars."
+            return
+        }
+        let length = end - start
+        guard length < duration else {
+            errorMessage = "This loop is as long as the track; shorten it to move it."
+            return
+        }
+        let limit = max(0, duration - length)
+        let moved = min(max(start + Double(bars) * beat * 4, 0), limit)
+        guard moved != start else { return }
+        loopStart = moved
+        loopEnd = moved + length
+        seek(to: moved)
+    }
+
+    func setLoopStart() {
+        loopStart = playhead
+        if let end = loopEnd, end <= playhead { loopEnd = nil }
+    }
+
+    func setLoopEnd() {
+        guard let start = loopStart, playhead > start else {
+            errorMessage = "Set the loop start first, then choose an end after it."
+            return
+        }
+        loopEnd = playhead
+    }
+
+    func clearLoop() {
+        loopStart = nil
+        loopEnd = nil
+    }
+
     func analyzeAudio() {
         guard let url = audioURL, !isAnalyzing else { return }
         let generation = UUID()
@@ -203,6 +434,12 @@ final class SongStore {
         if playhead >= duration - 0.03 {
             playhead = 0
             player.currentTime = 0
+        }
+        // Starting at a loop's head with a lead-in gives the pickup before the
+        // first bar. The ticker applies the same lead-in on every wrap, so each
+        // pass hears it while the bars themselves keep their timing.
+        if let start = loopStart, let end = loopEnd, end > start, abs(playhead - start) < 0.05 {
+            playhead = max(0, start - leadIn)
         }
         player.currentTime = playhead
         guard player.play() else {
@@ -240,7 +477,10 @@ final class SongStore {
                 self.playhead = player.currentTime
                 if let start = self.loopStart, let end = self.loopEnd, end > start,
                    self.playhead >= end || (!player.isPlaying && end >= self.duration - 0.03) {
-                    self.seek(to: start)
+                    // The lead-in is part of every pass, not just the first: it is
+                    // there so the pickup can be heard, and it only reads as a
+                    // pickup if it comes round with the bars.
+                    self.seek(to: max(0, start - self.leadIn))
                     if !player.isPlaying { player.play() }
                 }
                 if !player.isPlaying || self.playhead >= self.duration - 0.03 {
@@ -262,10 +502,12 @@ final class SongStore {
         }
         undoManager?.setActionName(action)
         lines = previous
+        typingBurst = nil
         persistSoon()
     }
 
     private func recordLinesUndo(_ action: String) {
+        typingBurst = nil
         let previous = lines
         undoManager?.registerUndo(withTarget: self) { target in
             target.restoreLines(previous, action: action)
@@ -277,6 +519,7 @@ final class SongStore {
 
     @discardableResult
     func addLine(after id: LyricLine.ID? = nil) -> LyricLine.ID {
+        recordLinesUndo("Add Line")
         let line = LyricLine(text: "", start: nil)
         if let id, let index = lines.firstIndex(where: { $0.id == id }) {
             lines.insert(line, at: index + 1)
@@ -288,29 +531,98 @@ final class SongStore {
     }
 
     func remove(_ id: LyricLine.ID) {
-        guard lines.contains(where: { $0.id == id }) else { return }
+        guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
         recordLinesUndo("Delete Line")
-        lines.removeAll { $0.id == id }
+        // The line leaves the sheet, but what it said stays in the history file.
+        history.record(lines[index].text, for: id)
+        lines.remove(at: index)
         persistSoon()
     }
 
     /// Writes a line's text. Pasting a block of lyrics fills the lines below.
     func update(_ id: LyricLine.ID, text: String) {
-        guard let index = lines.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = lines.firstIndex(where: { $0.id == id }), lines[index].text != text else { return }
+        // One undo step and one history entry per editing burst rather than per
+        // keystroke: the first change to a row keeps the text it had before the
+        // row was touched, and leaving the row (or a long pause) starts the next.
+        let now = Date()
+        let continuesBurst = typingBurst == id
+            && (lastTextEdit.map { now.timeIntervalSince($0) < 120 } ?? false)
+        if !continuesBurst {
+            history.record(lines[index].text, for: id)
+            recordLinesUndo("Edit Line")
+            typingBurst = id
+        }
+        lastTextEdit = now
+        let wasEmpty = lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        var pasted = 0
         if text.contains("\n") {
             let parts = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
             lines[index].text = parts[0]
             let extra = parts.dropFirst().map { LyricLine(text: $0, start: nil) }
             lines.insert(contentsOf: extra, at: index + 1)
+            pasted = extra.count
         } else {
             lines[index].text = text
         }
+        // A line written while a loop is set takes the bar being practised, so
+        // it is dedicated to those bars without a separate stamp. A pasted block
+        // is dedicated to the same bar, so bulk writing behaves like typing.
+        // A fresh line is dedicated wherever the playhead is; an older untimed
+        // draft is only re-timed while the playhead is inside the loop, so fixing
+        // a draft elsewhere never moves it silently.
+        let practisedBar = (playheadInsideLoop || wasEmpty) ? barForWrittenLine : nil
+        if !lines[index].text.isEmpty, lines[index].start == nil, let practisedBar {
+            lines[index].start = practisedBar
+        }
+        if pasted > 0, let practisedBar {
+            for offset in 1...pasted {
+                let extra = index + offset
+                guard extra < lines.count, lines[extra].start == nil,
+                      !lines[extra].text.isEmpty else { continue }
+                lines[extra].start = practisedBar
+            }
+        }
+        persistSoon()
+    }
+
+    /// Ends the current typing burst, so the next edit to the same row is a new
+    /// undo step and a new history entry.
+    func endTextEdit() {
+        typingBurst = nil
+        lastTextEdit = nil
+    }
+
+    /// Puts an earlier text back into a line. The text being replaced is kept as
+    /// the newest version first, so a restore can be walked back too.
+    func restore(_ version: LineVersion, into id: LyricLine.ID) {
+        guard let index = lines.firstIndex(where: { $0.id == id }),
+              lines[index].text != version.text else { return }
+        recordLinesUndo("Restore Line")
+        history.record(lines[index].text, for: id)
+        lines[index].text = version.text
+        typingBurst = nil
+        lastTextEdit = nil
+        persistSoon()
+    }
+
+    /// Puts a deleted line's text back at the end of the sheet under the id it
+    /// had, so its history comes with it and the entry stops reading as deleted.
+    func restoreAsNewLine(_ version: LineVersion, from id: LyricLine.ID) {
+        guard !lines.contains(where: { $0.id == id }) else { return }
+        recordLinesUndo("Add Line")
+        lines.append(LyricLine(id: id, text: version.text, start: nil))
+        typingBurst = nil
+        lastTextEdit = nil
         persistSoon()
     }
 
     /// Gives one line a time, rounded to the hundredth the `.lrc` keeps.
     private func setTime(_ time: Double?, for id: LyricLine.ID, action: String) {
         guard let index = lines.firstIndex(where: { $0.id == id }), lines[index].start != time else { return }
+        // A timing change ends a typing burst, so undoing the next keystroke
+        // does not also revert the stamp.
+        typingBurst = nil
         let previous = lines[index].start
         undoManager?.registerUndo(withTarget: self) { target in
             target.setTime(previous, for: id, action: action)
@@ -321,8 +633,25 @@ final class SongStore {
     }
 
     func stamp(_ id: LyricLine.ID, at time: Double? = nil) {
-        let value = ((time ?? playhead) * 100).rounded() / 100
+        let raw = time ?? snapped(playhead)
+        // Snapping a playhead just after zero can round below it; a line never
+        // starts before the track does.
+        let value = max(0, (raw * 100).rounded() / 100)
         setTime(value, for: id, action: "Change Timestamp")
+    }
+
+    /// Whether a stamp lands on the beat grid: the *Snap to beat* setting.
+    var snapping: Bool {
+        (UserDefaults.standard.object(forKey: Preference.snapToBeat) as? Bool) ?? true
+    }
+
+    /// The playhead pulled onto the nearest quarter of a beat, when the tempo and
+    /// the first downbeat are known and snapping is on. Stamping then lands on
+    /// the grid rather than a few hundredths off it.
+    func snapped(_ time: Double) -> Double {
+        guard snapping, let beat = beatLength, let origin = firstBeat else { return time }
+        let step = beat / 4
+        return origin + ((time - origin) / step).rounded() * step
     }
 
     /// Stamps the first untimed line without changing existing timestamps.
@@ -370,23 +699,34 @@ final class SongStore {
     }
 
     func importLRC(_ url: URL) {
-        do {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            guard let imported = Core.lines(fromLRC: text) else {
-                errorMessage = "That file is not a readable .lrc lyric sheet."
-                return
-            }
-            guard !imported.isEmpty else {
-                errorMessage = "\(url.lastPathComponent) has no timed lines in it."
-                return
-            }
-            recordLinesUndo("Import Lyrics")
-            lines = imported
-            errorMessage = nil
-            persistSoon()
-        } catch {
-            errorMessage = "Could not open \(url.lastPathComponent): \(error.localizedDescription)"
+        guard let text = Core.readText(at: url) else {
+            errorMessage = "Could not open \(url.lastPathComponent)."
+            return
         }
+        guard let imported = Core.lines(fromLRC: text) else {
+            errorMessage = "That file is not a readable .lrc lyric sheet."
+            return
+        }
+        guard !imported.isEmpty else {
+            errorMessage = "\(url.lastPathComponent) has no timed lines in it."
+            return
+        }
+        let tags = Core.tags(fromLRC: text)
+        recordLinesUndo("Import Lyrics")
+        // The sheet is about to be replaced: keep what it said first.
+        history.recordAll(lines.map { (id: $0.id, text: $0.text) })
+        lines = imported
+        // The tags the export writes come back: names fill empty fields, and an
+        // offset the file carries replaces ours.
+        if title.trimmingCharacters(in: .whitespaces).isEmpty, let value = tags.title {
+            title = value
+        }
+        if artist.trimmingCharacters(in: .whitespaces).isEmpty, let value = tags.artist {
+            artist = value
+        }
+        if let value = tags.offsetMs { offsetMs = value }
+        errorMessage = nil
+        persistSoon()
     }
 
     // MARK: - Projects
@@ -407,8 +747,7 @@ final class SongStore {
             beatName = source.lastPathComponent
             try fileManager.copyItem(at: source, to: staging.appending(path: source.lastPathComponent))
         }
-        let project = ProjectFile(title: title, artist: artist, bpm: bpm.isEmpty ? nil : bpm, musicalKey: musicalKey.isEmpty ? nil : musicalKey, firstBeat: firstBeat, offsetMs: offsetMs,
-                                  audioFile: beatName, playhead: playhead, lines: lines)
+        let project = projectFile(playhead: playhead)
         try JSONEncoder().encode(project).write(to: staging.appending(path: "project.json"), options: .atomic)
         if let lrc = lrcText() {
             try lrc.write(to: staging.appending(path: "lyrics.lrc"), atomically: true, encoding: .utf8)
@@ -435,10 +774,12 @@ final class SongStore {
 
     func openProject(at url: URL) {
         let fileManager = FileManager.default
-        guard let data = try? Data(contentsOf: url.appending(path: "project.json")),
-              let project = try? JSONDecoder().decode(ProjectFile.self, from: data)
-        else {
+        guard let data = try? Data(contentsOf: url.appending(path: "project.json")) else {
             errorMessage = "\(url.lastPathComponent) is not a Rustyics project: it has no project.json."
+            return
+        }
+        guard let project = try? JSONDecoder().decode(ProjectFile.self, from: data) else {
+            errorMessage = "\(url.lastPathComponent) has a project.json that cannot be read. It may be damaged or from a newer version."
             return
         }
 
@@ -449,6 +790,9 @@ final class SongStore {
         bpm = project.bpm ?? ""
         musicalKey = project.musicalKey ?? ""
         offsetMs = project.offsetMs
+        notes = project.notes ?? ""
+        // The open project replaces this sheet: keep what it said first.
+        history.recordAll(lines.map { (id: $0.id, text: $0.text) })
         lines = project.lines
         projectURL = url
         errorMessage = nil
@@ -518,6 +862,7 @@ final class SongStore {
             musicalKey: musicalKey.isEmpty ? nil : musicalKey,
             firstBeat: firstBeat,
             offsetMs: offsetMs,
+            notes: notes.isEmpty ? nil : notes,
             audioPath: audioURL?.path,
             projectPath: projectURL?.path,
             playhead: playhead,
@@ -537,6 +882,7 @@ final class SongStore {
         musicalKey = song.musicalKey ?? ""
         firstBeat = song.firstBeat
         offsetMs = song.offsetMs
+        notes = song.notes ?? ""
         lines = song.lines
         if let path = song.projectPath, FileManager.default.fileExists(atPath: path) {
             let url = URL(fileURLWithPath: path)

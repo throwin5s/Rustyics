@@ -12,19 +12,60 @@
 
 /* Begin PBXFileReference section */
 		A00000000000000000000005 /* Rustyics.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rustyics.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000023 /* Rustyics.app (iOS) */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Rustyics.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A00000000000000000000024 /* RustyicsMobile-Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Config/RustyicsMobile-Info.plist"; sourceTree = SOURCE_ROOT; };
 		A00000000000000000000009 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ../README.md; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		A00000000000000000000022 /* Exceptions for "Rustyics" folder in "RustyicsMobile" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				AudioPanel.swift,
+				CardSheets.swift,
+				ContentView.swift,
+				HelpView.swift,
+				LineHistory.swift,
+				LineHistorySheet.swift,
+				LoopPanel.swift,
+				LyricsEditor.swift,
+				PlayerBar.swift,
+				RustyicsApp.swift,
+				SettingsView.swift,
+				SongStore.swift,
+				StageView.swift,
+				WaveformView.swift,
+				ZoomStrip.swift,
+			);
+			target = A00000000000000000000030 /* RustyicsMobile */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A00000000000000000000004 /* Rustyics */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A00000000000000000000022,
+			);
 			path = Rustyics;
+			sourceTree = "<group>";
+		};
+		A00000000000000000000021 /* RustyicsMobile */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = RustyicsMobile;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A00000000000000000000012 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000032 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -38,6 +79,8 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000004 /* Rustyics */,
+				A00000000000000000000021 /* RustyicsMobile */,
+				A00000000000000000000024 /* RustyicsMobile-Info.plist */,
 				A00000000000000000000009 /* README.md */,
 				A00000000000000000000003 /* Products */,
 			);
@@ -47,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				A00000000000000000000005 /* Rustyics.app */,
+				A00000000000000000000023 /* Rustyics.app (iOS) */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -75,6 +119,28 @@
 			productReference = A00000000000000000000005 /* Rustyics.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A00000000000000000000030 /* RustyicsMobile */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A00000000000000000000035 /* Build configuration list for PBXNativeTarget "RustyicsMobile" */;
+			buildPhases = (
+				A00000000000000000000034 /* Build Rust core */,
+				A00000000000000000000031 /* Sources */,
+				A00000000000000000000032 /* Frameworks */,
+				A00000000000000000000033 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A00000000000000000000004 /* Rustyics */,
+				A00000000000000000000021 /* RustyicsMobile */,
+			);
+			name = RustyicsMobile;
+			productName = Rustyics;
+			productReference = A00000000000000000000023 /* Rustyics.app (iOS) */;
+			productType = "com.apple.product-type.application";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -86,6 +152,9 @@
 				LastUpgradeCheck = 2700;
 				TargetAttributes = {
 					A00000000000000000000010 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					A00000000000000000000030 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -105,6 +174,7 @@
 			projectRoot = "";
 			targets = (
 				A00000000000000000000010 /* Rustyics */,
+				A00000000000000000000030 /* RustyicsMobile */,
 			);
 		};
 /* End PBXProject section */
@@ -115,6 +185,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A00000000000000000000018 /* README.md in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000033 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -136,10 +213,32 @@
 			shellPath = /bin/sh;
 			shellScript = "CARGO=\"$HOME/.cargo/bin/cargo\"\nif [ ! -x \"$CARGO\" ]; then\n  CARGO=\"$(command -v cargo)\"\nfi\nif [ -z \"$CARGO\" ]; then\n  echo \"error: cargo was not found. Install Rust from https://rustup.rs and build again.\"\n  exit 1\nfi\ncd \"$SRCROOT/..\"\n\"$CARGO\" build --release --quiet\n";
 		};
+		A00000000000000000000034 /* Build Rust core */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+			);
+			name = "Build Rust core";
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nCARGO=\"$HOME/.cargo/bin/cargo\"\nif [ ! -x \"$CARGO\" ]; then\n  CARGO=\"$(command -v cargo)\"\nfi\nif [ -z \"$CARGO\" ]; then\n  echo \"error: cargo was not found. Install Rust from https://rustup.rs and build again.\"\n  exit 1\nfi\ncd \"$SRCROOT/..\"\ncase \"$PLATFORM_NAME\" in\n  iphoneos)\n    TARGET=aarch64-apple-ios\n    ;;\n  iphonesimulator)\n    TARGET=aarch64-apple-ios-sim\n    ;;\n  *)\n    TARGET=\"\"\n    ;;\nesac\nif [ -n \"$TARGET\" ]; then\n  \"$CARGO\" build --release --quiet --target \"$TARGET\"\nelse\n  \"$CARGO\" build --release --quiet\nfi\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		A00000000000000000000011 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A00000000000000000000031 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -191,7 +290,7 @@
 		A00000000000000000000016 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = arm64;
+				ARCHS = "$(NATIVE_ARCH_ACTUAL)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -229,7 +328,7 @@
 		A00000000000000000000017 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = arm64;
+				ARCHS = "$(NATIVE_ARCH_ACTUAL)";
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
@@ -264,6 +363,84 @@
 			};
 			name = Release;
 		};
+		A00000000000000000000036 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Config/RustyicsMobile-Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/aarch64-apple-ios/release",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/aarch64-apple-ios-sim/release",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lrustyics_core",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.rustyics.app.mobile;
+				PRODUCT_NAME = Rustyics;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Rustyics/Rustyics-Bridging-Header.h";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A00000000000000000000037 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ARCHS = arm64;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Config/RustyicsMobile-Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphoneos*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/aarch64-apple-ios/release",
+				);
+				"LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]" = (
+					"$(inherited)",
+					"$(SRCROOT)/../target/aarch64-apple-ios-sim/release",
+				);
+				MARKETING_VERSION = 0.1.0;
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-lrustyics_core",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.rustyics.app.mobile;
+				PRODUCT_NAME = Rustyics;
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "Rustyics/Rustyics-Bridging-Header.h";
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -281,6 +458,15 @@
 			buildConfigurations = (
 				A00000000000000000000016 /* Debug */,
 				A00000000000000000000017 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A00000000000000000000035 /* Build configuration list for PBXNativeTarget "RustyicsMobile" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A00000000000000000000036 /* Debug */,
+				A00000000000000000000037 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

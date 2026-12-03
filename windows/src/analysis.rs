@@ -1,8 +1,9 @@
 //! Approximate tempo and key estimation for the Windows app.
 //!
-//! Audio is decoded fully for playback, so this reads the first two minutes of
-//! the same buffer. Like the macOS analyzer it is a suggestion, not a verdict:
-//! half-time and relative keys are common mistakes on real recordings.
+//! Playback reads bounded windows from a temporary PCM file, so this reads three
+//! spans spread across that file: a long intro or a quiet ending does not decide
+//! the tempo and key on its own. Like the macOS analyzer it is a suggestion, not
+//! a verdict: half-time and relative keys are common mistakes on real recordings.
 
 use crate::audio::Track;
 use std::f64::consts::PI;
@@ -13,18 +14,21 @@ pub struct Analysis {
     pub key: Option<String>,
 }
 
-/// A downmix of at most `seconds` of the track.
-pub fn mono(track: &Track, seconds: f64) -> Vec<f32> {
-    let limit = ((seconds * track.sample_rate as f64) as usize).min(track.frames);
-    let mut out = Vec::with_capacity(limit);
-    for frame in 0..limit {
-        out.push((track.samples[frame * 2] + track.samples[frame * 2 + 1]) * 0.5);
+/// Up to three thirty-second spans: the opening, the middle and the close.
+fn sample(track: &Track) -> Vec<f32> {
+    let span = 30 * track.sample_rate as usize;
+    if span == 0 || track.frames <= span * 3 {
+        return track.mono(0, track.frames);
     }
-    out
+    let mut samples = Vec::with_capacity(span * 3);
+    for start in [0, track.frames / 2 - span / 2, track.frames - span] {
+        samples.extend(track.mono(start, span));
+    }
+    samples
 }
 
 pub fn analyze(track: &Track) -> Analysis {
-    let samples = mono(track, 120.0);
+    let samples = sample(track);
     Analysis {
         bpm: estimate_bpm(&samples, track.sample_rate),
         key: estimate_key(&samples, track.sample_rate),
@@ -41,9 +45,17 @@ pub fn estimate_bpm(samples: &[f32], rate: u32) -> Option<f64> {
     let mut energy = Vec::with_capacity(frames);
     for frame in 0..frames {
         let chunk = &samples[frame * HOP..(frame + 1) * HOP];
-        energy.push(chunk.iter().map(|value| (*value as f64) * (*value as f64)).sum::<f64>());
+        energy.push(
+            chunk
+                .iter()
+                .map(|value| (*value as f64) * (*value as f64))
+                .sum::<f64>(),
+        );
     }
-    let onset: Vec<f64> = energy.windows(2).map(|pair| (pair[1] - pair[0]).max(0.0)).collect();
+    let onset: Vec<f64> = energy
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).max(0.0))
+        .collect();
     if onset.len() < 64 {
         return None;
     }
@@ -63,10 +75,11 @@ pub fn estimate_bpm(samples: &[f32], rate: u32) -> Option<f64> {
         }
         scores.push(total / (centered.len() - lag) as f64);
     }
-    let (best, _) = scores
-        .iter()
-        .enumerate()
-        .max_by(|left, right| left.1.partial_cmp(right.1).unwrap_or(std::cmp::Ordering::Equal))?;
+    let (best, _) = scores.iter().enumerate().max_by(|left, right| {
+        left.1
+            .partial_cmp(right.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })?;
     let mut lag = (min_lag + best) as f64;
     if best > 0 && best + 1 < scores.len() {
         let (before, peak, after) = (scores[best - 1], scores[best], scores[best + 1]);
@@ -86,14 +99,10 @@ pub fn estimate_bpm(samples: &[f32], rate: u32) -> Option<f64> {
 }
 
 /// Chroma by Goertzel over four octaves, correlated with the Krumhansl
-/// major/minor profiles. Only the first minute is read.
+/// major/minor profiles.
 pub fn estimate_key(samples: &[f32], rate: u32) -> Option<String> {
     const WINDOW: usize = 4096;
     if rate < 8000 || samples.len() < WINDOW * 4 {
-        return None;
-    }
-    let limit = samples.len().min(rate as usize * 60);
-    if limit < WINDOW {
         return None;
     }
     let hann: Vec<f32> = (0..WINDOW)
@@ -104,7 +113,7 @@ pub fn estimate_key(samples: &[f32], rate: u32) -> Option<String> {
         .collect();
     let mut chroma = [0.0f64; 12];
     let mut start = 0;
-    while start + WINDOW <= limit {
+    while start + WINDOW <= samples.len() {
         let windowed: Vec<f32> = samples[start..start + WINDOW]
             .iter()
             .zip(&hann)
@@ -132,9 +141,15 @@ pub fn estimate_key(samples: &[f32], rate: u32) -> Option<String> {
         return None;
     }
 
-    const MAJOR: [f64; 12] = [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88];
-    const MINOR: [f64; 12] = [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17];
-    const NAMES: [&str; 12] = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    const MAJOR: [f64; 12] = [
+        6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+    ];
+    const MINOR: [f64; 12] = [
+        6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+    ];
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B",
+    ];
 
     let mean = total / 12.0;
     let centered: Vec<f64> = chroma.iter().map(|value| value - mean).collect();
@@ -144,7 +159,11 @@ pub fn estimate_key(samples: &[f32], rate: u32) -> Option<String> {
         for (profile, mode) in [(MAJOR, "major"), (MINOR, "minor")] {
             let profile_mean = profile.iter().sum::<f64>() / 12.0;
             let weights: Vec<f64> = profile.iter().map(|value| value - profile_mean).collect();
-            let norm = weights.iter().map(|value| value * value).sum::<f64>().sqrt();
+            let norm = weights
+                .iter()
+                .map(|value| value * value)
+                .sum::<f64>()
+                .sqrt();
             if norm <= 0.0 {
                 continue;
             }
@@ -214,7 +233,10 @@ pub fn key_reference(text: &str) -> Option<String> {
     } else {
         [0, 2, 4, 5, 7, 9, 11]
     };
-    let scale: Vec<&str> = steps.iter().map(|step| NAMES[(index + step) % 12]).collect();
+    let scale: Vec<&str> = steps
+        .iter()
+        .map(|step| NAMES[(index + step) % 12])
+        .collect();
     let relative = NAMES[(index + if minor { 3 } else { 9 }) % 12];
     Some(format!(
         "{}  |  Relative {}: {relative}",

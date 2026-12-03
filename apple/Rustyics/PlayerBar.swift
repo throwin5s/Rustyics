@@ -3,10 +3,11 @@ import SwiftUI
 /// The floating glass transport at the bottom of the window.
 struct PlayerBar: View {
     @Environment(SongStore.self) private var store
+    let onStage: () -> Void
 
     var body: some View {
-        HStack(spacing: Theme.gap) {
-            HStack(spacing: 8) {
+        HStack(spacing: Theme.block) {
+            HStack(spacing: Theme.tight) {
                 Button { store.skip(-10) } label: {
                     Image(systemName: "gobackward.10")
                         .font(.system(size: 14, weight: .semibold))
@@ -65,37 +66,18 @@ struct PlayerBar: View {
                 .foregroundStyle(.white.opacity(0.42))
                 .frame(width: 50, alignment: .leading)
 
-            Menu {
-                Button("Set loop start at playhead") { store.loopStart = store.playhead; store.loopEnd = nil }
-                Button("Set loop end at playhead") {
-                    if let start = store.loopStart, store.playhead > start { store.loopEnd = store.playhead }
-                    else { store.errorMessage = "Set the loop start first, then choose an end after it." }
-                }
-                Divider()
-                ForEach([1, 2, 4, 8], id: \.self) { bars in
-                    Button("Loop \(bars) bar\(bars == 1 ? "" : "s") from current bar (4/4)") { store.loopBars(bars) }
-                        .disabled(store.beatLength == nil || store.firstBeat == nil)
-                }
-                Button("Clear loop") { store.loopStart = nil; store.loopEnd = nil }
-            } label: { Label(store.loopEnd == nil ? "Loop" : "Loop on", systemImage: "repeat") }
-            .disabled(!store.hasAudio)
-            .help("Set loop start and end at the playhead")
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("NEXT TO STAMP")
-                    .font(.system(size: 9, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
-                Text(stampTarget)
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
+            Button(action: onStage) {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 11, weight: .semibold))
             }
-            .frame(width: 135, alignment: .leading)
-            .accessibilityElement(children: .combine)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .keyboardShortcut("s", modifiers: [.command, .shift])
+            .help("Stage: the line big over the beat (⇧⌘S)")
+            .accessibilityLabel("Show the stage")
 
             Button { store.stampAtPlayhead() } label: {
-                Label("Stamp", systemImage: "clock")
+                Label(stampTitle, systemImage: "clock")
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
             }
             .buttonStyle(.glass)
@@ -105,12 +87,17 @@ struct PlayerBar: View {
             .help("Next to stamp: \(stampTarget)")
             .keyboardShortcut("t", modifiers: .command)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, Theme.inset)
+        .padding(.vertical, Theme.block)
         .glassPanel()
     }
 
     private var nextUntimedIndex: Int? { store.lines.firstIndex(where: { $0.start == nil }) }
+
+    private var stampTitle: String {
+        guard let index = nextUntimedIndex else { return "Stamp" }
+        return "Stamp \(index + 1)"
+    }
 
     private var stampTarget: String {
         guard let index = nextUntimedIndex else { return store.lines.isEmpty ? "No lines yet" : "All lines timed" }
@@ -124,4 +111,3 @@ struct PlayerBar: View {
             .frame(width: 38, height: 38)
     }
 }
-

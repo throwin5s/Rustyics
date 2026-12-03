@@ -69,6 +69,10 @@ pub struct ProjectFile {
     pub first_beat: Option<f64>,
     #[serde(default)]
     pub offset_ms: i64,
+    /// The Mac's ideas pad. Windows has no editor for it, but it carries the
+    /// text through a save so a sheet does not lose it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_file: Option<String>,
     #[serde(default)]
@@ -87,6 +91,7 @@ impl Default for ProjectFile {
             musical_key: None,
             first_beat: None,
             offset_ms: 0,
+            notes: None,
             audio_file: None,
             playhead: 0.0,
             lines: Vec::new(),
@@ -110,6 +115,8 @@ pub struct SessionFile {
     pub first_beat: Option<f64>,
     #[serde(default)]
     pub offset_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notes: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -12,6 +12,7 @@
 char *ry_space_lines(const char *plain, double start, double end);
 char *ry_to_lrc(const char *doc, const char *title, const char *artist, int32_t offset_ms);
 char *ry_from_lrc(const char *lrc);
+char *ry_lrc_tags(const char *lrc);
 void ry_format_time(double seconds, int32_t hundredths, char *buffer, int32_t capacity);
 
 void *ry_peaks_new(int64_t total_frames, int32_t buckets);

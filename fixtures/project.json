@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Fixture Song",
+  "artist": "Someone",
+  "bpm": "128.5",
+  "musicalKey": "F# minor",
+  "firstBeat": 1.25,
+  "offsetMs": 0,
+  "notes": "a hook to keep",
+  "audioFile": "beat.mp3",
+  "playhead": 12.5,
+  "lines": [
+    {
+      "id": "19a2f0c3b4d5e-1",
+      "text": "a line made on Windows",
+      "start": 12.34
+    },
+    {
+      "id": "A1B2C3D4-1111-2222-3333-444455556666",
+      "text": "a line made on the Mac",
+      "start": 20.0
+    }
+  ]
+}

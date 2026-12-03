@@ -32,24 +32,38 @@ struct WaveformView: View {
 
                 if let beat = store.beatLength, let origin = store.firstBeat, store.duration > 0 {
                     Canvas { context, size in
-                        // shortcut: cap dense grids; add zooming if very long tracks need every beat.
-                        let count = Int(min(store.duration / beat + 1, 10000))
-                        var beats = Path()
+                        // Bars only, and only when they are far enough apart to
+                        // read as a ruler: a line per beat across a whole song
+                        // is the striped wall this strip should never be.
+                        let bar = beat * 4
+                        guard size.width * bar / store.duration >= 5 else { return }
                         var bars = Path()
+                        let count = max(0, Int((store.duration - origin) / bar) + 1)
                         for index in 0..<count {
-                            let time = origin + Double(index) * beat
-                            if time > store.duration { break }
+                            let time = origin + Double(index) * bar
+                            guard time >= 0, time <= store.duration else { continue }
                             let x = size.width * time / store.duration
-                            if index % 4 == 0 {
-                                bars.move(to: CGPoint(x: x, y: 0))
-                                bars.addLine(to: CGPoint(x: x, y: size.height))
-                            } else {
-                                beats.move(to: CGPoint(x: x, y: 0))
-                                beats.addLine(to: CGPoint(x: x, y: size.height))
-                            }
+                            bars.move(to: CGPoint(x: x, y: 0))
+                            bars.addLine(to: CGPoint(x: x, y: size.height))
                         }
-                        context.stroke(beats, with: .color(.white.opacity(0.2)), lineWidth: 1)
-                        context.stroke(bars, with: .color(.white.opacity(0.55)), lineWidth: 1)
+                        context.stroke(bars, with: .color(.white.opacity(0.14)), lineWidth: 1)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+
+                if store.duration > 0, !store.lines.isEmpty {
+                    Canvas { context, size in
+                        // A blue tick per written line, so lyrics are visible even
+                        // when the zoom is looking at another part of the song.
+                        var ticks = Path()
+                        for line in store.writtenLines {
+                            guard let start = line.start, start >= 0, start <= store.duration else { continue }
+                            let x = size.width * start / store.duration
+                            ticks.move(to: CGPoint(x: x, y: size.height))
+                            ticks.addLine(to: CGPoint(x: x, y: max(0, size.height - 5)))
+                        }
+                        context.stroke(ticks, with: .color(Theme.accent.opacity(0.85)), lineWidth: 1.5)
                     }
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -102,7 +116,10 @@ struct WaveformView: View {
         guard peaks.count > 1 else { return }
         let envelope = path(for: peaks, size: size)
 
-        context.fill(envelope, with: .color(Color.white.opacity(0.24)))
+        // Faint enough to stay a background at any card height: the waveform
+        // now grows to fill the column, and the same fill that read as a hairline
+        // at 80pt turns into a bright slab across 400.
+        context.fill(envelope, with: .color(Color.white.opacity(0.16)))
 
         guard ratio > 0 else { return }
         var played = context

@@ -4,6 +4,10 @@ import SwiftUI
 struct RustyicsApp: App {
     @State private var store = SongStore()
 
+    init() {
+        PreferenceMigration.run()
+    }
+
     var body: some Scene {
         WindowGroup {
             ContentView()
@@ -14,5 +18,10 @@ struct RustyicsApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentMinSize)
         .defaultSize(width: 1200, height: 800)
+
+        Settings {
+            SettingsView()
+                .preferredColorScheme(.dark)
+        }
     }
 }

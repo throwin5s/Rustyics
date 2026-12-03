@@ -3,18 +3,35 @@ name: Windows build
 on:
   push:
     branches: [main]
-    paths:
+    paths: &paths
       - "windows/**"
       - "src/**"
+      - "fixtures/**"
       - ".github/workflows/windows.yml"
+  pull_request:
+    paths: *paths
   workflow_dispatch:
 
 jobs:
-  build:
+  core:
+    name: Core tests (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test
+
+  windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+
+      - name: Test the Windows app and its core
+        run: cargo test --manifest-path windows/Cargo.toml
 
       - name: Build the Windows app and its core
         run: cargo build --release --manifest-path windows/Cargo.toml

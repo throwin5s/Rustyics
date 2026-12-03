@@ -17,6 +17,13 @@ fn clean(text: &str) -> String {
     text.replace(['\t', '\n', '\r'], " ").trim().to_string()
 }
 
+/// A byte-order mark is not whitespace, so `trim` leaves it in front of the
+/// first line and its timestamp is never read. Files saved by a Windows editor
+/// often carry one.
+fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Wire format: one lyric per line, `start<TAB>text`, untimed lines carrying -1.
 pub fn parse_doc(doc: &str) -> Vec<Line> {
     doc.lines()
@@ -120,6 +127,39 @@ pub fn to_lrc(lines: &[Line], title: &str, artist: &str, offset_ms: i64) -> Stri
     out
 }
 
+/// The metadata tags an `.lrc` file carries: the names the app writes back out,
+/// and the offset a player applies. Missing tags stay `None`.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Tags {
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    /// `None` when the file has no `[offset:]` tag, `Some(0)` when it has one
+    /// that sets zero.
+    pub offset_ms: Option<i64>,
+}
+
+/// Reads `[ti:]`, `[ar:]` and `[offset:]` from a `.lrc` file. The app keeps these
+/// beside the lines, because the wire format carries lines only.
+pub fn tags(text: &str) -> Tags {
+    let mut tags = Tags::default();
+    for raw in without_bom(text).lines() {
+        let Some(rest) = raw.trim().strip_prefix('[') else { continue };
+        let Some(close) = rest.find(']') else { continue };
+        let Some((key, value)) = rest[..close].split_once(':') else { continue };
+        let value = clean(value);
+        if value.is_empty() {
+            continue;
+        }
+        match key.trim().to_ascii_lowercase().as_str() {
+            "ti" if tags.title.is_none() => tags.title = Some(value),
+            "ar" if tags.artist.is_none() => tags.artist = Some(value),
+            "offset" => tags.offset_ms = value.parse().ok(),
+            _ => {}
+        }
+    }
+    tags
+}
+
 /// Reads `[mm:ss.xx]`, `[mm:ss:xx]` and `[mm:ss]` into seconds.
 fn parse_timestamp(inner: &str) -> Option<f64> {
     let parts: Vec<&str> = inner.split(':').collect();
@@ -143,7 +183,7 @@ fn parse_timestamp(inner: &str) -> Option<f64> {
 /// line carrying several timestamps becomes one timed line per timestamp.
 pub fn from_lrc(text: &str) -> String {
     let mut lines: Vec<Line> = Vec::new();
-    for raw in text.lines() {
+    for raw in without_bom(text).lines() {
         let mut rest = raw.trim();
         let mut stamps: Vec<f64> = Vec::new();
         while let Some(after) = rest.strip_prefix('[') {
@@ -232,6 +272,26 @@ mod tests {
     fn lrc_reads_colon_centiseconds() {
         let lines = parse_doc(&from_lrc("[00:07:50]line\n"));
         assert_eq!(lines[0].start, Some(7.5));
+    }
+
+    #[test]
+    fn lrc_reads_through_a_byte_order_mark() {
+        let lines = parse_doc(&from_lrc("\u{feff}[00:01.00] first\n[00:02.00] second\n"));
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].start, Some(1.0));
+        assert_eq!(lines[0].text, "first");
+    }
+
+    #[test]
+    fn tags_carry_title_artist_and_offset() {
+        let found = tags("[ti:My Song]\n[ar:Someone]\n[offset:-120]\n[00:01.00] line\n");
+        assert_eq!(found.title.as_deref(), Some("My Song"));
+        assert_eq!(found.artist.as_deref(), Some("Someone"));
+        assert_eq!(found.offset_ms, Some(-120));
+        assert_eq!(tags("[offset:+120]\n").offset_ms, Some(120));
+        assert_eq!(tags("[offset:0]\n").offset_ms, Some(0));
+        assert_eq!(tags("[offset:abc]\n").offset_ms, None);
+        assert_eq!(tags("\u{feff}[00:01.00] line\n"), Tags::default());
     }
 
     #[test]

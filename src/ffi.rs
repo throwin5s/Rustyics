@@ -59,6 +59,24 @@ pub unsafe extern "C" fn ry_from_lrc(lrc_text: *const c_char) -> *mut c_char {
     answer(move || lrc::from_lrc(&lrc_text))
 }
 
+/// The file's tags as `title<TAB>artist<TAB>offset_ms`: empty when missing, and
+/// the offset is empty when the file has no `[offset:]` tag.
+#[no_mangle]
+pub unsafe extern "C" fn ry_lrc_tags(lrc_text: *const c_char) -> *mut c_char {
+    let lrc_text = read(lrc_text);
+    answer(move || {
+        let tags = lrc::tags(&lrc_text);
+        format!(
+            "{}\t{}\t{}",
+            tags.title.unwrap_or_default(),
+            tags.artist.unwrap_or_default(),
+            tags.offset_ms
+                .map(|offset| offset.to_string())
+                .unwrap_or_default()
+        )
+    })
+}
+
 /// Writes `m:ss` or `m:ss.xx` into `buffer`, which must hold a NUL terminator.
 #[no_mangle]
 pub unsafe extern "C" fn ry_format_time(
@@ -138,4 +156,19 @@ pub unsafe extern "C" fn ry_free(value: *mut c_char) {
 #[no_mangle]
 pub extern "C" fn ry_version() -> *mut c_char {
     hand(format!("rustyics-core {}", env!("CARGO_PKG_VERSION")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tags_cross_the_ffi_with_an_empty_offset_when_missing() {
+        let text = CString::new("[ti:Song]\n[ar:Someone]\n[00:01.00] line\n").unwrap();
+        let raw = unsafe { ry_lrc_tags(text.as_ptr()) };
+        assert!(!raw.is_null());
+        let answer = unsafe { CStr::from_ptr(raw) }.to_str().unwrap().to_owned();
+        unsafe { ry_free(raw) };
+        assert_eq!(answer, "Song\tSomeone\t");
+    }
 }

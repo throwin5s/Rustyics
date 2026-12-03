@@ -15,15 +15,96 @@ pub fn read_project(folder: &Path) -> Result<OpenedProject, String> {
     let file = folder.join("project.json");
     let text = fs::read_to_string(&file).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
-            format!("{} is not a Rustyics project: it has no project.json.", folder.display())
+            format!(
+                "{} is not a Rustyics project: it has no project.json.",
+                folder.display()
+            )
         } else {
             format!("Could not open {}: {error}", file.display())
         }
     })?;
-    let mut project: ProjectFile = serde_json::from_str(&text)
-        .map_err(|error| format!("{} has a project.json that cannot be read: {error}", folder.display()))?;
+    let mut project: ProjectFile = serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "{} has a project.json that cannot be read: {error}",
+            folder.display()
+        )
+    })?;
     ensure_ids(&mut project.lines);
     Ok(OpenedProject { project })
+}
+
+/// Reads a text file the way people saved it: UTF-8, the UTF-16 a Windows
+/// editor writes, or the legacy 8-bit page old `.lrc` files use.
+pub fn read_text(path: &Path) -> Result<String, String> {
+    let bytes =
+        fs::read(path).map_err(|error| format!("Could not open {}: {error}", path.display()))?;
+    Ok(decode_text(&bytes))
+}
+
+fn decode_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        return utf16(&bytes[2..], false);
+    }
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        return utf16(&bytes[2..], true);
+    }
+    std::str::from_utf8(bytes)
+        .map(|text| text.to_owned())
+        .unwrap_or_else(|_| windows_1252(bytes))
+}
+
+/// The UTF-16 payload of a file whose byte-order mark has already been skipped.
+fn utf16(bytes: &[u8], big_endian: bool) -> String {
+    let units: Vec<u16> = bytes
+        .chunks_exact(2)
+        .map(|pair| {
+            if big_endian {
+                u16::from_be_bytes([pair[0], pair[1]])
+            } else {
+                u16::from_le_bytes([pair[0], pair[1]])
+            }
+        })
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// The 8-bit page Windows writes when a file is not Unicode. Most bytes map to
+/// the same code point; 0x80..0x9F holds the quotes and dashes lyrics use.
+fn windows_1252(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .copied()
+        .map(|byte| match byte {
+            0x80 => '€',
+            0x82 => '‚',
+            0x83 => 'ƒ',
+            0x84 => '„',
+            0x85 => '…',
+            0x86 => '†',
+            0x87 => '‡',
+            0x88 => 'ˆ',
+            0x89 => '‰',
+            0x8A => 'Š',
+            0x8B => '‹',
+            0x8C => 'Œ',
+            0x8E => 'Ž',
+            0x91 => '‘',
+            0x92 => '’',
+            0x93 => '“',
+            0x94 => '”',
+            0x95 => '•',
+            0x96 => '–',
+            0x97 => '—',
+            0x98 => '˜',
+            0x99 => '™',
+            0x9A => 'š',
+            0x9B => '›',
+            0x9C => 'œ',
+            0x9E => 'ž',
+            0x9F => 'Ÿ',
+            other => other as char,
+        })
+        .collect()
 }
 
 /// Writes `project.json`, `lyrics.lrc` and a copy of the beat into a staging
@@ -39,7 +120,10 @@ pub fn write_project(
         .parent()
         .ok_or_else(|| "Choose a folder inside an existing directory.".to_string())?;
     if folder.exists() && !folder.is_dir() {
-        return Err(format!("{} is a file, not a project folder.", folder.display()));
+        return Err(format!(
+            "{} is a file, not a project folder.",
+            folder.display()
+        ));
     }
     fs::create_dir_all(parent)
         .map_err(|error| format!("Could not reach {}: {error}", parent.display()))?;
@@ -170,6 +254,64 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_mac_notes_and_line_ids_through_a_save() {
+        let folder = scratch();
+        let project_folder = folder.join("Shared.rustyics");
+        fs::create_dir_all(&project_folder).unwrap();
+        fs::write(
+            project_folder.join("project.json"),
+            include_str!("../../fixtures/project.json"),
+        )
+        .unwrap();
+        let opened = read_project(&project_folder).unwrap();
+        assert_eq!(opened.project.notes.as_deref(), Some("a hook to keep"));
+        assert_eq!(opened.project.lines[0].id, "19a2f0c3b4d5e-1");
+        assert_eq!(
+            opened.project.lines[1].id,
+            "A1B2C3D4-1111-2222-3333-444455556666"
+        );
+
+        write_project(
+            &project_folder,
+            opened.project,
+            None,
+            Some("[00:12.34] a line made on Windows\n".into()),
+        )
+        .unwrap();
+        let reread = read_project(&project_folder).unwrap();
+        assert_eq!(reread.project.notes.as_deref(), Some("a hook to keep"));
+        assert_eq!(reread.project.lines[0].id, "19a2f0c3b4d5e-1");
+        assert_eq!(
+            reread.project.lines[1].id,
+            "A1B2C3D4-1111-2222-3333-444455556666"
+        );
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn reads_utf16_in_either_byte_order() {
+        let little = [
+            0xFF, 0xFE, b'[', 0, b'0', 0, b'1', 0, b']', 0, b' ', 0, b'x', 0,
+        ];
+        assert_eq!(decode_text(&little), "[01] x");
+        let big = [
+            0xFE, 0xFF, 0, b'[', 0, b'0', 0, b'1', 0, b']', 0, b' ', 0, b'x',
+        ];
+        assert_eq!(decode_text(&big), "[01] x");
+        // A trailing odd byte is dropped rather than failing the file.
+        assert_eq!(decode_text(&[0xFF, 0xFE, b'a', 0, b'b']), "a");
+    }
+
+    #[test]
+    fn reads_a_legacy_windows_encoded_lyric_file() {
+        let folder = scratch();
+        let path = folder.join("lyrics.lrc");
+        fs::write(&path, b"[00:01.00] caf\xe9\r\n").unwrap();
+        assert_eq!(read_text(&path).unwrap().trim(), "[00:01.00] café");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn saving_twice_replaces_the_folder_and_keeps_the_beat() {
         let folder = scratch();
         let project_folder = folder.join("Song.rustyics");
@@ -179,12 +321,21 @@ mod tests {
             title: "Song".into(),
             bpm: Some("120".into()),
             first_beat: Some(0.5),
-            lines: vec![LyricLine { id: "A".into(), text: "one".into(), start: Some(1.0) }],
+            lines: vec![LyricLine {
+                id: "A".into(),
+                text: "one".into(),
+                start: Some(1.0),
+            }],
             ..Default::default()
         };
-        let copied = write_project(&project_folder, project.clone(), Some(&beat), Some("[00:01.00] one\n".into()))
-            .unwrap()
-            .unwrap();
+        let copied = write_project(
+            &project_folder,
+            project.clone(),
+            Some(&beat),
+            Some("[00:01.00] one\n".into()),
+        )
+        .unwrap()
+        .unwrap();
         assert!(copied.is_file());
         let first = read_project(&project_folder).unwrap().project;
         assert_eq!(first.bpm.as_deref(), Some("120"));
