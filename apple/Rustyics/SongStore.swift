@@ -12,6 +12,9 @@ final class SongStore {
 
     private(set) var audioURL: URL?
     private(set) var peaks: [Float] = []
+    /// A far finer copy of the peaks for the zoom strip. The whole-track array
+    /// is only a handful of buckets across an eight-second window.
+    private(set) var zoomPeaks: [Float] = []
     private(set) var isLoading = false
     private(set) var duration: Double = 0
     private(set) var isPlaying = false
@@ -54,8 +57,24 @@ final class SongStore {
     private var ticker: Task<Void, Never>?
     private var saver: Task<Void, Never>?
 
-    /// One bucket per point the waveform draws.
+    /// One bucket per point the whole-track waveform draws.
     private static let bucketCount = 720
+
+    /// The zoom strip's resolution: over eight seconds this is a bucket every
+    /// few milliseconds, so the strip shows the audio rather than the shape of
+    /// a coarse bucket boundary.
+    private static let zoomBucketCount = 32_768
+
+    /// The zoom array pooled down to the whole-track view: the loudest bucket in
+    /// each slice, so both strips describe the same audio.
+    private static func pooled(_ peaks: [Float], into count: Int) -> [Float] {
+        guard count > 0, peaks.count > count else { return peaks }
+        return (0..<count).map { index in
+            let lower = peaks.count * index / count
+            let upper = max(lower + 1, peaks.count * (index + 1) / count)
+            return peaks[lower..<min(upper, peaks.count)].max() ?? 0
+        }
+    }
 
     init() {
         restore()
@@ -144,6 +163,7 @@ final class SongStore {
         errorMessage = nil
         isLoading = true
         peaks = []
+        zoomPeaks = []
         do {
             let player = try AVAudioPlayer(contentsOf: url)
             player.prepareToPlay()
@@ -167,17 +187,18 @@ final class SongStore {
         analysisGeneration = UUID()
         isAnalyzing = false
         analysisResult = nil
-        let buckets = Self.bucketCount
+        let buckets = Self.zoomBucketCount
         let generation = UUID()
         waveformGeneration = generation
         loopStart = nil
         loopEnd = nil
         Task {
-            let peaks = await Task.detached(priority: .userInitiated) {
+            let zoom = await Task.detached(priority: .userInitiated) {
                 Core.peaks(at: url, buckets: buckets)
             }.value
             guard self.waveformGeneration == generation else { return }
-            self.peaks = peaks
+            self.zoomPeaks = zoom
+            self.peaks = Self.pooled(zoom, into: Self.bucketCount)
             self.isLoading = false
         }
         persistSoon()
@@ -831,6 +852,7 @@ final class SongStore {
         duration = 0
         playhead = 0
         peaks = []
+        zoomPeaks = []
         isPlaying = false
         isLoading = false
     }

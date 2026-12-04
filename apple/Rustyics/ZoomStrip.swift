@@ -1,15 +1,24 @@
 import SwiftUI
 
 /// Eight seconds either side of the playhead, close up: numbered bars on the
-/// beat grid, the loop's span, the stamps already nearby, and a drag that seeks.
-/// The whole-track waveform above says where you are in the song; this one says
-/// exactly where the next line, or the loop, should start.
+/// beat grid, the loop's span, the stamps already nearby, and a drag that slides
+/// the song under a pinned playhead. The whole-track waveform above says where
+/// you are in the song; this one says exactly where the next line, or the loop,
+/// should start.
 struct ZoomStrip: View {
     @Environment(SongStore.self) private var store
     @State private var dragTime: Double?
+    @State private var dragOrigin: Double?
+    @State private var pressTime: Double?
+    @State private var hasMoved = false
 
     /// How much of the beat the strip shows on either side of the playhead.
     private let reach: Double = 8
+
+    /// How far the pointer must travel sideways before a press becomes a drag
+    /// rather than a click. Vertical drift alone cannot change the timeline, so
+    /// it must not turn a click into a drag.
+    private let dragThreshold: CGFloat = 3
 
     /// The strip's furniture, named once: the ruler along the top, the marker
     /// under it, and the scrim and times along the foot.
@@ -26,14 +35,20 @@ struct ZoomStrip: View {
     var body: some View {
         GeometryReader { geo in
             let width = max(geo.size.width, 1)
-            let start = max(0, store.playhead - reach)
-            let end = store.duration > 0 ? min(store.duration, store.playhead + reach) : store.playhead + reach
-            let span = max(end - start, 0.5)
-            let marker = min(max(dragTime ?? store.playhead, start), start + span)
+            // The preview time is the playhead for the length of the drag, so
+            // the window slides with it and the marker stays at the same point.
+            let shown = min(max(dragTime ?? store.playhead, 0), max(store.duration, 0))
+            let window = Self.window(playhead: shown, duration: store.duration, reach: reach)
+            let start = window.start
+            let span = window.span
+            let marker = min(max(shown, start), start + span)
 
             Canvas { context, size in
-                guard store.peaks.count > 1, store.duration > 0 else { return }
-                drawEnvelope(&context, size: size, start: start, span: span, marker: marker)
+                // The array the strip actually draws decides whether it can draw,
+                // so a file opened a moment ago never leaves a stale guard.
+                let peaks = store.zoomPeaks.isEmpty ? store.peaks : store.zoomPeaks
+                guard peaks.count > 1, store.duration > 0 else { return }
+                drawEnvelope(&context, size: size, peaks: peaks, start: start, span: span, marker: marker)
                 drawLoop(&context, size: size, start: start, span: span)
                 drawGrid(&context, size: size, start: start, span: span)
                 drawScrim(&context, size: size)
@@ -46,15 +61,34 @@ struct ZoomStrip: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { event in
                         guard store.duration > 0 else { return }
-                        dragTime = time(at: event.location.x, start: start, span: span, width: width)
-                    }
-                    .onEnded { event in
-                        guard store.duration > 0 else {
-                            dragTime = nil
-                            return
+                        // The playhead at the press is the anchor: the song moves
+                        // with the finger from there, rather than the marker
+                        // jumping to it. The press point is kept separately, so
+                        // a click without a drag still seeks to what was clicked.
+                        if dragOrigin == nil {
+                            dragOrigin = store.playhead
+                            pressTime = time(at: event.startLocation.x, start: start, span: span, width: width)
                         }
-                        store.seek(to: time(at: event.location.x, start: start, span: span, width: width))
-                        dragTime = nil
+                        if abs(event.translation.width) >= dragThreshold {
+                            hasMoved = true
+                        }
+                        guard let origin = dragOrigin else { return }
+                        dragTime = Self.scrubbed(
+                            from: origin,
+                            translation: event.translation.width,
+                            width: width,
+                            span: span,
+                            duration: store.duration
+                        )
+                    }
+                    .onEnded { _ in
+                        defer { resetDrag() }
+                        guard store.duration > 0 else { return }
+                        if hasMoved, let dragTime {
+                            store.seek(to: dragTime)
+                        } else if let pressTime {
+                            store.seek(to: pressTime)
+                        }
                     }
             )
         }
@@ -82,23 +116,113 @@ struct ZoomStrip: View {
         return min(max(value, 0), store.duration > 0 ? store.duration : value)
     }
 
+    // MARK: - Drag
+
+    /// The playhead a horizontal drag lands on. The strip holds still and the
+    /// song moves with the finger, so dragging right reaches back in time by the
+    /// same distance: one full width of the strip is exactly one span.
+    static func scrubbed(from origin: Double, translation: CGFloat, width: CGFloat, span: Double, duration: Double) -> Double {
+        let limit = max(duration, 0)
+        guard width > 0, span > 0 else { return min(max(origin, 0), limit) }
+        let travelled = Double(translation) / Double(width) * span
+        return min(max(origin - travelled, 0), limit)
+    }
+
+    private func resetDrag() {
+        dragTime = nil
+        dragOrigin = nil
+        pressTime = nil
+        hasMoved = false
+    }
+
+    // MARK: - Window
+
+    /// The time the strip shows, and where it starts. The span stays fixed (the
+    /// whole track when it is shorter than the window), so away from the ends
+    /// the playhead sits at the strip's centre and the song travels under it:
+    /// that is what a drag scrolls. Inside the first or last 8 s the window
+    /// cannot go further without showing silence, so the playhead moves across
+    /// the strip instead; a track shorter than the window is all end, so its
+    /// playhead always moves. A span that grew from 8 s to 16 s over the intro
+    /// rescaled every column on every frame, which is part of what made the
+    /// strip look like it was moving at random.
+    static func window(playhead: Double, duration: Double, reach: Double) -> (start: Double, span: Double) {
+        guard duration > 0, reach > 0 else { return (max(0, playhead - reach), max(reach * 2, 0.5)) }
+        let span = min(duration, reach * 2)
+        let start = min(max(playhead - span / 2, 0), max(0, duration - span))
+        return (start, span)
+    }
+
     // MARK: - Drawing
 
-    private func drawEnvelope(_ context: inout GraphicsContext, size: CGSize, start: Double, span: Double, marker: Double) {
-        let peaks = store.peaks
+    /// One page of the strip's shape: the loudest peak in each slice of a grid
+    /// fixed in song time. The page starts on a multiple of `step`, so a slice
+    /// always covers the same audio however the window moves; the drawing just
+    /// slides the page across the view. Sampling slices from the window instead
+    /// changed every column's peak on every frame, which is the flicker this
+    /// grid removes.
+    struct Grid {
+        let values: [Float]
+        /// The song-wide index of the page's first cell.
+        let page: Int
+        let step: Double
+
+        /// Where a cell's centre lands in the strip, in points. Derived from
+        /// the song-wide cell index, so a cell is in the same place whichever
+        /// page carries it.
+        func position(of cell: Int, start: Double, span: Double, width: CGFloat) -> CGFloat {
+            guard step > 0, span > 0 else { return 0 }
+            return CGFloat(((Double(page + cell) + 0.5) * step - start) / span) * width
+        }
+    }
+
+    /// `columns + 3` cells: one beyond each edge as well as the visible ones.
+    /// The polygon then crosses both edges between two real cells, so the
+    /// outermost column is interpolated like the rest instead of switching
+    /// between values when the page advances.
+    static func grid(from peaks: [Float], columns: Int, start: Double, span: Double, duration: Double) -> Grid {
+        guard peaks.count > 1, columns > 0, duration > 0, span > 0 else {
+            return Grid(values: [], page: 0, step: 0)
+        }
+        let step = span / Double(columns)
+        guard step > 0 else { return Grid(values: [], page: 0, step: 0) }
+        // The cell's index is its place on the song-wide grid. Its bounds are
+        // built from that index alone, never from the page's offset, so the
+        // same cell gets bit-identical edges on every frame.
+        let page = Int((start / step).rounded(.down)) - 1
+        let last = Double(peaks.count - 1)
+        var values = [Float](repeating: 0, count: columns + 3)
+        for cell in 0...columns + 2 {
+            let index = page + cell
+            let lower = Double(index) * step
+            let upper = Double(index + 1) * step
+            let from = min(max(Int((lower / duration * last).rounded(.down)), 0), peaks.count - 1)
+            let through = min(max(Int((upper / duration * last).rounded(.up)), from), peaks.count - 1)
+            var peak: Float = 0
+            for bucket in from...through {
+                peak = max(peak, peaks[bucket])
+            }
+            values[cell] = peak
+        }
+        return Grid(values: values, page: page, step: step)
+    }
+
+    private func drawEnvelope(_ context: inout GraphicsContext, size: CGSize, peaks: [Float], start: Double, span: Double, marker: Double) {
         guard peaks.count > 1, store.duration > 0 else { return }
-        let columns = max(Int(size.width / 3), 2)
+        // Two columns per point. At one per two points the fine array was
+        // collapsed to ~150 samples across the window, and the waveform read as
+        // a sawtooth comb however good the peaks were.
+        let columns = max(Int(size.width * 2), 2)
+        let grid = Self.grid(from: peaks, columns: columns, start: start, span: span, duration: store.duration)
+        guard grid.values.count == columns + 3, grid.step > 0 else { return }
         let middle = size.height / 2
         var top: [CGPoint] = []
         var bottom: [CGPoint] = []
-        top.reserveCapacity(columns)
-        bottom.reserveCapacity(columns)
-        for column in 0..<columns {
-            let fraction = Double(column) / Double(columns - 1)
-            let time = start + span * fraction
-            let bucket = Int((time / store.duration) * Double(peaks.count - 1))
-            let height = CGFloat(peaks[min(max(bucket, 0), peaks.count - 1)]) * middle * 0.86
-            let point = size.width * CGFloat(fraction)
+        top.reserveCapacity(grid.values.count)
+        bottom.reserveCapacity(grid.values.count)
+        for (cell, value) in grid.values.enumerated() {
+            let height = CGFloat(value) * middle * 0.86
+            let point = grid.position(of: cell, start: start, span: span, width: size.width)
             top.append(CGPoint(x: point, y: middle - height))
             bottom.append(CGPoint(x: point, y: middle + height))
         }

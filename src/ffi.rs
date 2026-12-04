@@ -98,7 +98,7 @@ pub unsafe extern "C" fn ry_format_time(
 /// Starts a peak accumulator for a file of `total_frames` frames.
 #[no_mangle]
 pub extern "C" fn ry_peaks_new(total_frames: i64, buckets: c_int) -> *mut c_void {
-    let count = buckets.clamp(1, 8192) as usize;
+    let count = buckets.clamp(1, 65536) as usize;
     Box::into_raw(Box::new(Peaks::new(total_frames, count))) as *mut c_void
 }
 

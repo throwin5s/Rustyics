@@ -31,7 +31,8 @@ apple/
     CardSheets.swift the song details and the ideas pad, in sheets
     WaveformView.swift the whole track's peaks, drag to seek
     ZoomStrip.swift   eight seconds around the playhead: numbered bars, the loop
-                      band, the stamps nearby, drag to seek
+                      band, the stamps nearby, drag to scroll the song under
+                      the marker
     LoopPanel.swift   the loop's bars, the arrows that move it, and the lead-in
     LyricsEditor.swift the sheet: rows, stamp chips, nudges, follow-the-playhead
     StageView.swift   the line big over the beat
@@ -112,10 +113,10 @@ after seven days; TestFlight needs the paid program.
    block of lyrics fills the rows below.
 3. **Time it** — two strips, and they do different jobs. *Track* is the whole
    song; *Zoom* is the eight seconds either side of the playhead, with numbered
-   bars, the loop's band and a drag that seeks. Press play, then click a line's
-   time chip (or press ⌘T) to give it the playhead. A stamped chip jumps back to
-   that moment, and the two chips that appear beside it on hover move it a tenth
-   of a second either way.
+   bars, the loop's band and a drag that slides the song beneath a pinned
+   marker. Press play, then click a line's time chip (or press ⌘T) to give it
+   the playhead. A stamped chip jumps back to that moment, and the two chips
+   that appear beside it on hover move it a tenth of a second either way.
 4. **Snap to the beat** — with *Snap to beat* on (the default, in *Settings*) and
    a BPM and first beat set, a stamp lands on the nearest quarter beat of that
    grid instead of a few hundredths off it.
