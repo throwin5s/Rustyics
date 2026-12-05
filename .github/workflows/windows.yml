@@ -3,6 +3,8 @@ name: Windows build
 on:
   push:
     branches: [main]
+    # A tag builds too, so the release below is made on Windows itself.
+    tags: ["windows-v*"]
     paths: &paths
       - "windows/**"
       - "src/**"
