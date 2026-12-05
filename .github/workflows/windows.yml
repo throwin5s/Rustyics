@@ -101,7 +101,7 @@ jobs:
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "Rustyics for Windows $version" \
-              --notes "Rustyics for Windows $version. Unzip over the folder Rustyics.exe lives in; projects and the recovered session are kept."
+              --notes "Rustyics for Windows $version. Install with Rustyics-Setup-$version.exe, or unzip Rustyics-Windows-x64.zip anywhere and run Rustyics.exe; projects and the recovered session are kept."
           gh release upload "$TAG" dist/Rustyics-Windows-x64.zip dist/Rustyics-Setup-*.exe \
             --repo "$GITHUB_REPOSITORY" --clobber
           # A release that already existed as a draft would otherwise keep the
