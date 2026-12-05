@@ -2048,9 +2048,11 @@ impl App {
                                 .strong(),
                         );
                         ui.label(
-                            RichText::new(
-                                "Unzip the download over the folder this copy lives in; replacing Rustyics.exe is the whole update. Your projects and the recovered session are kept.",
-                            )
+                            RichText::new(if release.installer {
+                                "Run the download: it closes Rustyics, installs the new build in the same place and leaves your projects and the recovered session alone."
+                            } else {
+                                "Unzip the download over the folder this copy lives in; replacing Rustyics.exe is the whole update. Your projects and the recovered session are kept."
+                            })
                             .size(11.5)
                             .color(MUTED),
                         );

@@ -14,13 +14,17 @@ pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
 pub const RELEASES: &str = "https://github.com/throwin5s/Rustyics/releases/latest";
 const LATEST_RELEASE: &str = "https://api.github.com/repos/throwin5s/Rustyics/releases/latest";
 const RELEASE_ASSET: &str = "Rustyics-Windows-x64.zip";
+const SETUP_ASSET: &str = "Rustyics-Setup";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Release {
     pub version: String,
-    /// The zip itself, or the release page when the zip is not attached.
+    /// The installer when the release has one, otherwise the zip, otherwise
+    /// the release page.
     pub download: String,
     pub page: String,
+    /// True when the download is the setup program, which upgrades in place.
+    pub installer: bool,
 }
 
 /// Asks GitHub for the latest release. `Ok(None)` means this copy is current.
@@ -77,24 +81,37 @@ fn newest(body: &str) -> Result<Option<Release>, String> {
         .filter(|url| url.starts_with("https://"))
         .unwrap_or(RELEASES)
         .to_string();
-    let download = json
-        .get("assets")
-        .and_then(|value| value.as_array())
-        .and_then(|assets| {
-            assets
-                .iter()
-                .find(|asset| name(asset) == Some(RELEASE_ASSET))
-                .or_else(|| {
-                    assets.iter().find(|asset| {
-                        name(asset).is_some_and(|name| name.ends_with(".zip"))
-                    })
+    let assets = json.get("assets").and_then(|value| value.as_array());
+    // An installed copy is better served by the installer, which closes the app
+    // and puts the new build in the same place; the zip stays the fallback for
+    // anyone who downloaded the portable one.
+    let setup = assets.and_then(|assets| {
+        assets
+            .iter()
+            .find(|asset| {
+                name(asset).is_some_and(|name| {
+                    name.starts_with(SETUP_ASSET) && name.ends_with(".exe")
                 })
-                .and_then(|asset| asset.get("browser_download_url"))
-                .and_then(|value| value.as_str())
-                .filter(|url| url.starts_with("https://"))
-        })
-        .unwrap_or(&page)
-        .to_string();
+            })
+            .and_then(download_url)
+    });
+    let (download, installer) = match setup {
+        Some(url) => (url.to_string(), true),
+        None => {
+            let zip = assets.and_then(|assets| {
+                assets
+                    .iter()
+                    .find(|asset| name(asset) == Some(RELEASE_ASSET))
+                    .or_else(|| {
+                        assets.iter().find(|asset| {
+                            name(asset).is_some_and(|name| name.ends_with(".zip"))
+                        })
+                    })
+                    .and_then(download_url)
+            });
+            (zip.unwrap_or(&page).to_string(), false)
+        }
+    };
     if !is_newer(&version, CURRENT) {
         return Ok(None);
     }
@@ -102,11 +119,19 @@ fn newest(body: &str) -> Result<Option<Release>, String> {
         version,
         download,
         page,
+        installer,
     }))
 }
 
 fn name(asset: &serde_json::Value) -> Option<&str> {
     asset.get("name").and_then(|value| value.as_str())
+}
+
+fn download_url(asset: &serde_json::Value) -> Option<&str> {
+    asset
+        .get("browser_download_url")
+        .and_then(|value| value.as_str())
+        .filter(|url| url.starts_with("https://"))
 }
 
 /// `windows-v0.2.0` and `v0.2.0` both mean 0.2.0.
@@ -172,7 +197,26 @@ mod tests {
             release.download,
             "https://example.test/Rustyics-Windows-x64.zip"
         );
+        assert!(!release.installer);
         assert!(release.page.ends_with("windows-v9.9.9"));
+    }
+
+    #[test]
+    fn the_installer_is_offered_before_the_zip() {
+        let reply = r#"{
+            "tag_name": "windows-v9.9.9",
+            "html_url": "https://example.test/tag",
+            "assets": [
+                {"name": "Rustyics-Windows-x64.zip", "browser_download_url": "https://example.test/Rustyics-Windows-x64.zip"},
+                {"name": "Rustyics-Setup-9.9.9.exe", "browser_download_url": "https://example.test/Rustyics-Setup-9.9.9.exe"}
+            ]
+        }"#;
+        let release = newest(reply).unwrap().unwrap();
+        assert!(release.installer);
+        assert_eq!(
+            release.download,
+            "https://example.test/Rustyics-Setup-9.9.9.exe"
+        );
     }
 
     #[test]

@@ -232,20 +232,28 @@ It is built not to eat the battery:
 
 ## Windows app
 
-**Rustyics for Windows 0.2.0** is the current build. Download
-`Rustyics-Windows-x64.zip` from the repository's **Releases** page, unzip it
-anywhere, and run `Rustyics.exe`. There is no installer and nothing is installed
-system-wide. The executable is not code-signed, so Windows SmartScreen may ask you
-to confirm the first launch (**More info** → **Run anyway**). It needs Windows 10
-or 11 with normal OpenGL 3.3 graphics support.
+**Rustyics for Windows 0.3.0** is the current build, and the repository's
+**Releases** page has it two ways:
 
-**Updating** is the same gesture. The version button in the header opens *About*,
-which asks GitHub for the newest release and, when there is one, offers its
-download; the check also runs once quietly at launch, so a newer build shows up as
-an *Update 0.3.0*-style button in the header. A release zip is a drop-in
-replacement — unzip it over the folder `Rustyics.exe` lives in, and projects and
-the recovered session stay where they are. Nothing but that version request leaves
-the app: no ids, no usage, no project.
+- **Installer** — `Rustyics-Setup-0.3.0.exe`. Installs into *Program Files*, adds
+  a Start Menu entry (and an optional desktop icon), and registers Rustyics in
+  *Settings → Apps* so it can be removed like anything else. Running a newer
+  installer upgrades that same install instead of adding a second copy, and it
+  closes a running Rustyics first.
+- **Portable zip** — `Rustyics-Windows-x64.zip`. Unzip it anywhere and run
+  `Rustyics.exe`; nothing is installed system-wide.
+
+Neither is code-signed, so SmartScreen may ask about the first launch (**More
+info** → **Run anyway**), and the installer shows the usual Windows permission
+prompt. Windows 10 or 11 with normal OpenGL 3.3 graphics support is required.
+
+**Updating** happens inside the app. The version button in the header opens
+*About*, which asks GitHub for the newest release — offering its installer where
+there is one, otherwise the zip — and the check also runs once quietly at launch,
+so a newer build shows up as an *Update* button in the header. The installer
+closes Rustyics and replaces it in place; the zip is a drop-in replacement.
+Either way projects and the recovered session stay where they are, and nothing but
+that version request leaves the app: no ids, no usage, no project.
 
 The Windows version has the same workflow in a native window: attach or drop a
 beat, play and seek on the waveform, write and stamp lines, auto-time, import and
@@ -282,7 +290,14 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
 
 The GitHub Actions workflow builds and tests the executable on `windows-latest` for
 every change under `windows/` or `src/`, and a tag named `windows-v*` attaches the
-zip to a release, which is what the in-app check reads.
+zip and the installer to a release, which is what the in-app check reads. The
+installer is [Inno Setup](https://jrsoftware.org/isinfo.php) and is built from
+`windows/installer/Rustyics.iss`:
+
+```sh
+ISCC.exe /DAppVersion=0.3.0 windows\installer\Rustyics.iss
+# windows/dist/Rustyics-Setup-0.3.0.exe
+```
 
 ## A project folder
 

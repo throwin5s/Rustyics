@@ -46,10 +46,34 @@ jobs:
           Copy-Item README.md windows/dist/README.md
           Compress-Archive -Path windows/dist/Rustyics.exe, windows/dist/README.md -DestinationPath windows/dist/Rustyics-Windows-x64.zip -Force
 
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path windows/Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches.Groups[1].Value
+          Write-Host "Building the Rustyics $version installer"
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup --yes --no-progress
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$version" `
+            "/DSourceExe=$PWD\windows\target\release\Rustyics.exe" `
+            "/DOutputDir=$PWD\windows\dist" `
+            "windows\installer\Rustyics.iss"
+          if (-not (Test-Path "windows\dist\Rustyics-Setup-$version.exe")) {
+            throw "The installer was not built."
+          }
+
       - uses: actions/upload-artifact@v4
         with:
           name: Rustyics-Windows-x64
-          path: windows/dist/Rustyics-Windows-x64.zip
+          path: |
+            windows/dist/Rustyics-Windows-x64.zip
+            windows/dist/Rustyics-Setup-*.exe
           if-no-files-found: error
 
   # A tag like windows-v0.2.0 turns the same zip into the download the app's
@@ -78,7 +102,8 @@ jobs:
             gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
               --title "Rustyics for Windows $version" \
               --notes "Rustyics for Windows $version. Unzip over the folder Rustyics.exe lives in; projects and the recovered session are kept."
-          gh release upload "$TAG" dist/Rustyics-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --clobber
+          gh release upload "$TAG" dist/Rustyics-Windows-x64.zip dist/Rustyics-Setup-*.exe \
+            --repo "$GITHUB_REPOSITORY" --clobber
           # A release that already existed as a draft would otherwise keep the
           # zip without ever becoming the download the update check reads.
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
