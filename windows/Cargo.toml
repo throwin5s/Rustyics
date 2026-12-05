@@ -1,6 +1,6 @@
 [package]
 name = "rustyics-windows"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 rust-version = "1.85"
 description = "The Windows app for Rustyics: attach a beat, time the lyrics, export .lrc"
@@ -19,6 +19,8 @@ symphonia = { version = "0.5.4", features = ["mp3", "wav", "flac", "vorbis", "aa
 rfd = "0.15.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Only for the update check; native-tls is the Windows certificate store.
+ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
 
 [profile.release]
 lto = true

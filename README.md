@@ -27,13 +27,13 @@ apple/
   Rustyics/
     RustyicsApp.swift the window and the settings scene
     ContentView.swift header, two columns, file pickers, the stage overlay
-    AudioPanel.swift  the beat card: file, waveform, zoom strip, one menu
+    AudioPanel.swift  the beat card: file, tempo, both waveforms, loop, one menu
     CardSheets.swift the song details and the ideas pad, in sheets
     WaveformView.swift the whole track's peaks, drag to seek
     ZoomStrip.swift   eight seconds around the playhead: numbered bars, the loop
                       band, the stamps nearby, drag to scroll the song under
                       the marker
-    LoopPanel.swift   the loop's bars, the arrows that move it, and the lead-in
+    LoopPanel.swift   the loop's bars, the buttons that move it, and the lead-in
     LyricsEditor.swift the sheet: rows, stamp chips, nudges, follow-the-playhead
     StageView.swift   the line big over the beat
     PlayerBar.swift   the floating glass transport
@@ -106,30 +106,37 @@ after seven days; TestFlight needs the paid program.
 
 ## Using it
 
-1. **Attach audio** — drop a file on the card, or use *Attach Audio*. MP3, M4A,
+1. **Attach audio** — drop a file on the card, or use *Choose File…*. MP3, M4A,
    WAV, AIFF and FLAC all play through AVFoundation, and the waveform is decoded
-   in the background.
+   in the background. The circular arrow beside the file name replaces the beat;
+   if a first beat or loop is set, it asks first.
 2. **Write the sheet** — a line per row. Return opens the next line; pasting a
    block of lyrics fills the rows below.
 3. **Time it** — two strips, and they do different jobs. *Track* is the whole
    song; *Zoom* is the eight seconds either side of the playhead, with numbered
    bars, the loop's band and a drag that slides the song beneath a pinned
-   marker. Press play, then click a line's time chip (or press ⌘T) to give it
-   the playhead. A stamped chip jumps back to that moment, and the two chips
-   that appear beside it on hover move it a tenth of a second either way.
+   marker. Press play, then click a line's *Stamp* chip (or press ⌘T) to give it
+   the playhead. *Stamp next* outlines the row it will use; editing an untimed row
+   targets that row, and blank rows are skipped otherwise. After a stamp the sheet
+   scrolls to the next untimed written line. A stamped chip jumps back to that moment, and
+   the − and + chips that appear on hover or focus move it a tenth of a second
+   either way.
 4. **Snap to the beat** — with *Snap to beat* on (the default, in *Settings*) and
    a BPM and first beat set, a stamp lands on the nearest quarter beat of that
    grid instead of a few hundredths off it.
-5. **Everything else is one ⋯ menu** — the card's own menu holds *Song details*
-   (title, artist, BPM, key, lyric offset, tap tempo, first beat, *Suggest BPM & key*),
-   *Notes*, *Auto-time lines* and *Clear timestamps*.
+5. **Everything else is in the card's ⋯ menu** — *Song details* (title, artist,
+   key, lyric offset), *Notes*, *Auto-time lines* and *Clear timestamps*. BPM, tap
+   tempo, first beat and *Suggest* sit in the *Tempo* row under the file.
 6. **Export** — the sheet's ⋯ menu writes a `.lrc` with `[ti:]`, `[ar:]` and one
    `[mm:ss.xx]` line per timed line, and reads one back.
-7. **Save the project** — *Save* (the tray button in the header) writes a
+7. **Save the project** — the *Project* menu or *File > Save* (⌘S) writes a
    `.rustyics` folder holding `project.json`, a copy of the beat and `lyrics.lrc`.
-   Saving again writes back into that same folder, and *Open* loads one. Working
-   state is kept in `~/Library/Application Support/Rustyics/session.json` a moment
-   after each change, so quitting without saving does not lose the sheet either.
+   Saving again writes back into that same folder; *Save As…*, *Open Project…* and
+   *Open Recent* live in the Project menu, whose label reads *Saved* or *Unsaved*.
+   *File* also carries *Open Project…* (⌘O) and *Save As…*, so the shortcuts work
+   before the Project menu is opened. Working state is kept
+   in `~/Library/Application Support/Rustyics/session.json` a moment after each
+   change, so quitting without saving does not lose the sheet either.
 8. **Sing along** — *Stage* (⇧⌘S, or the arrow button in the transport) puts the
    line at the playhead big in the middle of the window, the line before above it
    and the line after below. Click plays and pauses, Escape closes it.
@@ -139,13 +146,17 @@ after seven days; TestFlight needs the paid program.
 ### Loops
 
 The *Loop* panel under the zoom strip shows the bars being practised —
-`Bars 12–13 · 0:24.10–0:28.10`. *Set loop* (it reads *Bars* once there is a
-loop) sets 1, 2, 4 or 8 whole bars from the bar under the playhead, or puts a
-start and end at the playhead. The `«`
-`‹` `›` `»` arrows move the loop two bars or one without changing its length
-(`⌥⌘←` and `⌥⌘→` move it a bar); *Lead-in* hears a quarter, half or whole second
-before the first bar on every pass, so the pickup is there each time while the
-bars themselves keep their timing.
+`Bars 12–13 · 2 bars` — with the exact times in its tooltip. When the loop is
+off the bar grid (before the first beat, before a tempo is set, or with a start
+or end in the middle of a bar), the status shows its exact times instead. The *Loop* menu sets
+1, 2, 4 or 8 whole bars from the bar under the playhead, or puts a start and end
+at the playhead. The `−1 bar` and `+1 bar` buttons move the loop without changing
+its length (`⌥⌘←` and `⌥⌘→`); the menu also moves it two bars. *Start at the
+playhead* marks only a start: the panel says *Choose an end* until the end is
+set. The switch beside the status turns a complete loop on or off, and *Lead-in*
+(shown once both ends exist) hears a quarter, half or whole second before the
+first bar on every pass, so the pickup is there each time while the bars
+themselves keep their timing.
 
 ### Bars and lyrics
 
@@ -178,7 +189,8 @@ still there after a quit, when undo is not.
 
 ## Shortcuts
 
-- `⌘P` play or pause, `⌘T` stamp the next untimed line
+- `Space` play or pause (outside a text field), `⌘P` play or pause
+- `⌘T` stamp the next untimed written line
 - `⌥←` / `⌥→` back or forward ten seconds
 - `⌥⌘←` / `⌥⌘→` move the loop back or on a bar
 - `⇧⌘S` the stage, `Escape` leaves it
@@ -220,11 +232,20 @@ It is built not to eat the battery:
 
 ## Windows app
 
-Download `Rustyics-Windows-x64.zip` from the repository's **Releases** page,
-unzip it anywhere, and run `Rustyics.exe`. There is no installer and nothing is
-installed system-wide. The executable is not code-signed, so Windows SmartScreen
-may ask you to confirm the first launch (**More info** → **Run anyway**). It needs
-Windows 10 or 11 with normal OpenGL 3.3 graphics support.
+**Rustyics for Windows 0.2.0** is the current build. Download
+`Rustyics-Windows-x64.zip` from the repository's **Releases** page, unzip it
+anywhere, and run `Rustyics.exe`. There is no installer and nothing is installed
+system-wide. The executable is not code-signed, so Windows SmartScreen may ask you
+to confirm the first launch (**More info** → **Run anyway**). It needs Windows 10
+or 11 with normal OpenGL 3.3 graphics support.
+
+**Updating** is the same gesture. The version button in the header opens *About*,
+which asks GitHub for the newest release and, when there is one, offers its
+download; the check also runs once quietly at launch, so a newer build shows up as
+an *Update 0.3.0*-style button in the header. A release zip is a drop-in
+replacement — unzip it over the folder `Rustyics.exe` lives in, and projects and
+the recovered session stay where they are. Nothing but that version request leaves
+the app: no ids, no usage, no project.
 
 The Windows version has the same workflow in a native window: attach or drop a
 beat, play and seek on the waveform, write and stamp lines, auto-time, import and
@@ -249,8 +270,19 @@ cargo build --release --manifest-path windows/Cargo.toml
 ```
 
 On macOS the same build can be cross-compiled with the MinGW toolchain and the
-`x86_64-pc-windows-gnu` target; the GitHub Actions workflow also builds the
-executable on `windows-latest` for every change under `windows/` or `src/`.
+`x86_64-pc-windows-gnu` target:
+
+```sh
+rustup target add x86_64-pc-windows-gnu
+CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
+  cargo build --release --target x86_64-pc-windows-gnu \
+  --manifest-path windows/Cargo.toml
+# windows/target/x86_64-pc-windows-gnu/release/Rustyics.exe
+```
+
+The GitHub Actions workflow builds and tests the executable on `windows-latest` for
+every change under `windows/` or `src/`, and a tag named `windows-v*` attaches the
+zip to a release, which is what the in-app check reads.
 
 ## A project folder
 
@@ -280,11 +312,11 @@ for them.
 
 The card beside the sheet is only the beat: the file, the whole track, the eight
 seconds around the playhead with numbered bars, and the loop — which bars it
-covers, the arrows that move it one or two bars, and the lead-in that plays the
-pickup before the first bar. The song's details, the ideas pad, the tempo tools
-and auto-time are one ⋯ menu in its header, with *Song details* and *Notes*
-opening as small sheets of their own, so nothing on the card competes with the
-waveform. Each strip carries its own small label and a line saying what it is, so
+covers, the buttons that move it one or two bars, and the lead-in that plays the
+pickup before the first bar. Tempo and the first downbeat sit in the Tempo row;
+the song's details, the ideas pad and auto-time are one ⋯ menu in its header,
+with *Song details* and *Notes* opening as small sheets of their own, so nothing
+on the card competes with the waveform. Each strip carries its own small label and a line saying what it is, so
 which waveform is which is never a question. The sheet's header keeps one ⋯ menu too, for import,
 export and following the playhead, and one *Add Line*. The two columns share one
 top line and one bottom line: the Beat card fills its column like the sheet beside

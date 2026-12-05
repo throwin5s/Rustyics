@@ -10,6 +10,7 @@ mod analysis;
 mod audio;
 mod model;
 mod project;
+mod update;
 
 use analysis::Analysis;
 use model::{LyricLine, ProjectFile, SessionFile};
@@ -108,6 +109,11 @@ struct App {
     dirty: bool,
     last_change: Option<Instant>,
     undo: Vec<Vec<LyricLine>>,
+
+    /// The newest release on GitHub, once the check in the background answers.
+    update: Option<Result<Option<update::Release>, String>>,
+    update_rx: Option<Receiver<Result<Option<update::Release>, String>>>,
+    show_about: bool,
 }
 
 impl App {
@@ -158,8 +164,14 @@ impl App {
             dirty: false,
             last_change: None,
             undo: Vec::new(),
+            update: None,
+            update_rx: None,
+            show_about: false,
         };
         app.restore_session();
+        // A quiet check at launch: a newer build turns into a button in the
+        // header, and a failed one says nothing at all.
+        app.check_updates();
         app
     }
 
@@ -253,9 +265,17 @@ impl App {
     }
 
     fn stamp_next(&mut self) {
-        if let Some(index) = self.lines.iter().position(|line| line.start.is_none()) {
+        if let Some(index) = self.next_untimed_index() {
             self.set_time(index, Some(self.playhead));
         }
+    }
+
+    /// Blank rows are skipped: a line with nothing written in it is not what
+    /// "stamp the next line" means.
+    fn next_untimed_index(&self) -> Option<usize> {
+        self.lines
+            .iter()
+            .position(|line| line.start.is_none() && !line.text.trim().is_empty())
     }
 
     fn add_line_after(&mut self, after: Option<usize>) {
@@ -898,12 +918,52 @@ impl App {
         }
     }
 
+    // MARK: - Updates
+
+    fn check_updates(&mut self) {
+        if self.update_rx.is_some() {
+            return;
+        }
+        self.update = None;
+        let (sender, receiver) = channel();
+        self.update_rx = Some(receiver);
+        std::thread::spawn(move || {
+            let _ = sender.send(update::check());
+        });
+    }
+
+    fn poll_update(&mut self) {
+        let Some(receiver) = &self.update_rx else {
+            return;
+        };
+        let received = match receiver.try_recv() {
+            Ok(value) => value,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => {
+                self.update_rx = None;
+                self.update = Some(Err("The update check stopped unexpectedly.".to_string()));
+                return;
+            }
+        };
+        self.update_rx = None;
+        self.update = Some(received);
+    }
+
+    /// The version to offer in the header, when there is one.
+    fn newer_release(&self) -> Option<String> {
+        match &self.update {
+            Some(Ok(Some(release))) => Some(release.version.clone()),
+            _ => None,
+        }
+    }
+
     // MARK: - Frame
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         // A dialog has the keyboard while it is open.
         if self.confirm.is_some()
             || self.show_guide
+            || self.show_about
             || self.error.is_some()
             || self.editing_time.is_some()
         {
@@ -975,6 +1035,7 @@ impl App {
     fn draw(&mut self, ctx: &egui::Context) {
         self.poll_load();
         self.poll_analysis();
+        self.poll_update();
         self.advance_playback();
         self.maybe_persist();
         self.handle_shortcuts(ctx);
@@ -1017,6 +1078,7 @@ impl App {
 
         self.confirmation_window(ctx);
         self.error_window(ctx);
+        self.about_window(ctx);
         self.guide_window(ctx);
         self.timestamp_window(ctx);
 
@@ -1032,6 +1094,7 @@ impl App {
     // MARK: - Header
 
     fn header(&mut self, ui: &mut egui::Ui) {
+        let newer = self.newer_release();
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(RichText::new("Rustyics").size(26.0).strong());
@@ -1051,6 +1114,26 @@ impl App {
                 );
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if let Some(version) = &newer {
+                    let chip = ui.add(
+                        egui::Button::new(
+                            RichText::new(format!("Update {version}"))
+                                .size(11.5)
+                                .color(Color32::from_rgb(8, 14, 26)),
+                        )
+                        .fill(ACCENT),
+                    );
+                    if chip.clicked() {
+                        self.show_about = true;
+                    }
+                }
+                if ui
+                    .button(RichText::new(format!("v{}", update::CURRENT)).size(11.0))
+                    .on_hover_text("About Rustyics and updates")
+                    .clicked()
+                {
+                    self.show_about = true;
+                }
                 if ui.button("Guide").clicked() {
                     self.show_guide = true;
                 }
@@ -1678,7 +1761,7 @@ impl App {
             .player
             .as_ref()
             .is_some_and(|player| player.is_playing());
-        let next_untimed = self.lines.iter().position(|line| line.start.is_none());
+        let next_untimed = self.next_untimed_index();
 
         egui::Frame::default()
             .fill(CARD)
@@ -1909,6 +1992,127 @@ impl App {
         }
     }
 
+    fn about_window(&mut self, ctx: &egui::Context) {
+        if !self.show_about {
+            return;
+        }
+        let mut open = true;
+        let state = self.update.clone();
+        let mut recheck = false;
+        let mut close = false;
+        egui::Window::new("About Rustyics")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(430.0)
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Rustyics").size(22.0).strong());
+                ui.label(
+                    RichText::new(format!(
+                        "Version {} · Windows x64 · the sheet, the beat and the .lrc",
+                        update::CURRENT
+                    ))
+                    .size(11.5)
+                    .color(MUTED),
+                );
+                ui.add_space(10.0);
+                match state {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label(
+                                RichText::new("Asking GitHub for the newest release…")
+                                    .size(12.0)
+                                    .color(MUTED),
+                            );
+                        });
+                    }
+                    Some(Ok(None)) => {
+                        ui.label(
+                            RichText::new("This is the newest version.")
+                                .size(13.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "A newer build will be offered here as soon as it is published.",
+                            )
+                            .size(11.5)
+                            .color(MUTED),
+                        );
+                    }
+                    Some(Ok(Some(release))) => {
+                        ui.label(
+                            RichText::new(format!("Rustyics {} is available.", release.version))
+                                .size(14.0)
+                                .strong(),
+                        );
+                        ui.label(
+                            RichText::new(
+                                "Unzip the download over the folder this copy lives in; replacing Rustyics.exe is the whole update. Your projects and the recovered session are kept.",
+                            )
+                            .size(11.5)
+                            .color(MUTED),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new("Download the update")
+                                            .strong()
+                                            .color(Color32::from_rgb(8, 14, 26)),
+                                    )
+                                    .fill(ACCENT),
+                                )
+                                .clicked()
+                            {
+                                update::open_in_browser(&release.download);
+                            }
+                            if ui.button("Release page").clicked() {
+                                update::open_in_browser(&release.page);
+                            }
+                        });
+                    }
+                    Some(Err(message)) => {
+                        ui.label(
+                            RichText::new("The update check could not finish.")
+                                .size(13.0)
+                                .strong(),
+                        );
+                        ui.label(RichText::new(message).size(11.5).color(MUTED));
+                    }
+                }
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    let checking = self.update_rx.is_some();
+                    if ui
+                        .add_enabled(
+                            !checking,
+                            egui::Button::new(if checking {
+                                "Checking…"
+                            } else {
+                                "Check for updates"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        recheck = true;
+                    }
+                    if ui.button("All releases").clicked() {
+                        update::open_in_browser(update::RELEASES);
+                    }
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                });
+            });
+        if recheck {
+            self.check_updates();
+        }
+        self.show_about = open && !close;
+    }
+
     fn guide_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_guide;
         let mut close = false;
@@ -1950,6 +2154,13 @@ impl App {
                 ui.label(RichText::new("Files").size(15.0).strong());
                 ui.label(
                     RichText::new("A .rustyics project is a folder holding project.json, lyrics.lrc and a copy of the beat. The working sheet is also kept in %APPDATA%\\Rustyics\\session.json, so quitting without saving does not lose it. Supported audio: MP3, WAV, FLAC, OGG and AAC; M4A is not supported in this version.")
+                        .size(12.0)
+                        .color(MUTED),
+                );
+                ui.add_space(8.0);
+                ui.label(RichText::new("Updating").size(15.0).strong());
+                ui.label(
+                    RichText::new(format!("The version button in the header opens About, which checks GitHub for a newer build and links to its download. This copy is version {}.", update::CURRENT))
                         .size(12.0)
                         .color(MUTED),
                 );

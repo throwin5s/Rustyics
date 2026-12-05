@@ -49,3 +49,31 @@ jobs:
           name: Rustyics-Windows-x64
           path: windows/dist/Rustyics-Windows-x64.zip
           if-no-files-found: error
+
+  # A tag like windows-v0.2.0 turns the same zip into the download the app's
+  # update check offers.
+  release:
+    name: Attach the build to a release
+    if: startsWith(github.ref, 'refs/tags/windows-v')
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rustyics-Windows-x64
+          path: dist
+
+      - name: Publish the zip
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="${TAG#windows-v}"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --title "Rustyics for Windows $version" \
+              --notes "Rustyics for Windows $version. Unzip over the folder Rustyics.exe lives in; projects and the recovered session are kept."
+          gh release upload "$TAG" dist/Rustyics-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --clobber
