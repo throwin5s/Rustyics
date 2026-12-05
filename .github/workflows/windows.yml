@@ -79,3 +79,6 @@ jobs:
               --title "Rustyics for Windows $version" \
               --notes "Rustyics for Windows $version. Unzip over the folder Rustyics.exe lives in; projects and the recovered session are kept."
           gh release upload "$TAG" dist/Rustyics-Windows-x64.zip --repo "$GITHUB_REPOSITORY" --clobber
+          # A release that already existed as a draft would otherwise keep the
+          # zip without ever becoming the download the update check reads.
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
