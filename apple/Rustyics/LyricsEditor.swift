@@ -16,7 +16,16 @@ struct LyricsEditor: View {
             sheet
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: focused) { _, _ in store.endTextEdit() }
+        .onAppear {
+            if let focused { store.focusedLineID = focused }
+        }
+        .onChange(of: focused) { _, value in
+            // Keep the last edited row as the Stamp target after focus leaves
+            // (clicking the transport, for example); another row replaces it.
+            if let value { store.focusedLineID = value }
+            store.endTextEdit()
+        }
+        .onDisappear { store.focusedLineID = nil }
         .sheet(item: $historyTarget) { target in
             LineHistorySheet(lineID: target.lineID)
         }
@@ -50,14 +59,14 @@ struct LyricsEditor: View {
             .menuStyle(.button)
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
-            .menuIndicator(.hidden)
+            .menuIndicator(.visible)
             .help("Import, export, line history and following the playhead")
             .accessibilityLabel("Sheet options")
 
             Button {
                 focused = store.addLine()
             } label: {
-                Label("Add Line", systemImage: "plus")
+                Label("Add line", systemImage: "plus")
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
@@ -76,7 +85,12 @@ struct LyricsEditor: View {
                 ScrollView {
                     LazyVStack(spacing: Theme.tight) {
                         ForEach(store.lines) { line in
-                            LyricsRow(line: line, focused: $focused, onHistory: { historyTarget = .line(line.id) })
+                            LyricsRow(
+                                line: line,
+                                focused: $focused,
+                                isStampTarget: store.stampTargetID == line.id,
+                                onHistory: { historyTarget = .line(line.id) }
+                            )
                         }
                         addRow
                     }
@@ -87,6 +101,16 @@ struct LyricsEditor: View {
                 .onChange(of: store.currentLineID) { _, id in
                     guard store.followsPlayhead, store.isPlaying, let id else { return }
                     withAnimation(.smooth(duration: 0.3)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
+                .onChange(of: store.stampPulse) { _, _ in
+                    // Stamping from the transport should hand focus back to the
+                    // sheet, otherwise the still-focused old row can fight the
+                    // scroll to the next target.
+                    focused = nil
+                    guard let id = store.stampTargetID else { return }
+                    withAnimation(.smooth(duration: 0.25)) {
                         proxy.scrollTo(id, anchor: .center)
                     }
                 }
@@ -179,6 +203,7 @@ private enum HistoryTarget: Identifiable {
 private struct LyricsRow: View {
     let line: LyricLine
     @FocusState.Binding var focused: LyricLine.ID?
+    let isStampTarget: Bool
     let onHistory: () -> Void
     @Environment(SongStore.self) private var store
     @State private var hovering = false
@@ -207,12 +232,12 @@ private struct LyricsRow: View {
 
             Group {
                 HStack(spacing: Theme.tight) {
-                    nudge(-0.1, symbol: "chevron.left", help: "Earlier by a tenth of a second")
-                    nudge(0.1, symbol: "chevron.right", help: "Later by a tenth of a second")
+                    nudge(-0.1, symbol: "minus", help: "Earlier by a tenth of a second")
+                    nudge(0.1, symbol: "plus", help: "Later by a tenth of a second")
                 }
-                .opacity(hovering && line.isTimed ? 1 : 0)
-                .allowsHitTesting(hovering && line.isTimed)
-                .animation(.easeOut(duration: 0.12), value: hovering)
+                .opacity(showsNudges ? 1 : 0)
+                .allowsHitTesting(showsNudges)
+                .animation(.easeOut(duration: 0.12), value: showsNudges)
 
                 // The slot is always reserved, so the text never reflows when
                 // history first appears or when the row gains or loses focus.
@@ -231,26 +256,6 @@ private struct LyricsRow: View {
                 }
                 .frame(width: 24, height: 24)
 
-                Button { store.clearTime(line.id) } label: {
-                    Image(systemName: "xmark.circle")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .help("Clear this line's time")
-                .accessibilityLabel("Clear timestamp")
-                .disabled(!line.isTimed)
-
-                Button { store.remove(line.id) } label: {
-                    Image(systemName: "trash")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .controlSize(.small)
-                .help("Delete this line")
-                .accessibilityLabel("Delete line")
                 Menu {
                     Button("Line history…") { onHistory() }
                     Divider()
@@ -269,20 +274,30 @@ private struct LyricsRow: View {
                     if let bar = line.start.flatMap({ store.barNumber(at: $0) }) {
                         Button("Loop this line's bar") { store.loopBar(bar) }
                     }
-                    Button("Edit timestamp…") { editingTime = line.start.map { String(format: "%.2f", $0) } ?? "0"; showTimeEditor = true }
+                    Button("Edit timestamp…") {
+                        editingTime = line.start.map { Core.formatTime($0, hundredths: true) } ?? "0:00"
+                        showTimeEditor = true
+                    }
+                    Divider()
+                    Button("Clear timestamp") { store.clearTime(line.id) }
+                        .disabled(!line.isTimed)
+                    Button("Delete line", role: .destructive) { store.remove(line.id) }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
-                .help("Line history and timestamp options")
+                .help("Line history, timestamp and row options")
                 .accessibilityLabel("Line options")
             }
         }
-        .alert("Timestamp in seconds", isPresented: $showTimeEditor) {
-            TextField("Seconds", text: $editingTime)
+        .alert("Timestamp", isPresented: $showTimeEditor) {
+            TextField("1:05.24", text: $editingTime)
             Button("Cancel", role: .cancel) { }
             Button("Set") {
-                if let value = Double(editingTime), value.isFinite, value >= 0 { store.stamp(line.id, at: value) }
-                else { store.errorMessage = "Enter a valid, nonnegative number of seconds." }
+                if let value = Core.parseTime(editingTime) {
+                    store.stamp(line.id, at: value)
+                } else {
+                    store.errorMessage = "Enter a time like 1:05.24, or seconds like 65.24."
+                }
             }
         }
         .padding(.horizontal, Theme.block)
@@ -295,6 +310,13 @@ private struct LyricsRow: View {
                     .frame(width: 3)
                     .padding(.vertical, Theme.row)
                     .padding(.leading, 2)
+            }
+        }
+        .overlay {
+            if focused == line.id {
+                Theme.tile.strokeBorder(Theme.accent.opacity(0.5), lineWidth: 1)
+            } else if isStampTarget {
+                Theme.tile.strokeBorder(Theme.accent.opacity(0.28), lineWidth: 1)
             }
         }
         .onHover { hovering = $0 }
@@ -318,13 +340,38 @@ private struct LyricsRow: View {
     }
 
     private var stampChip: some View {
-        Text(line.stampLabel)
-            .font(.system(size: 11.5, weight: .medium, design: .monospaced))
-            .foregroundStyle(line.isTimed ? Theme.accent : Color.white.opacity(0.7))
-            .frame(width: 58, alignment: .center)
-            .padding(.vertical, Theme.tight)
-            .background(Color.white.opacity(0.06), in: Capsule())
-            .contentShape(Capsule())
+        HStack(spacing: 3) {
+            if !line.isTimed {
+                Image(systemName: "clock")
+                    .font(.system(size: 9, weight: .semibold))
+            }
+            Text(line.isTimed ? line.stampLabel : "Stamp")
+                .font(.system(
+                    size: line.isTimed ? 11.5 : 10.5,
+                    weight: .medium,
+                    design: line.isTimed ? .monospaced : .rounded
+                ))
+                .lineLimit(1)
+        }
+        .foregroundStyle(chipColor)
+        .frame(width: 58, alignment: .center)
+        .padding(.vertical, Theme.tight)
+        .background(chipBackground, in: Capsule())
+        .contentShape(Capsule())
+    }
+
+    private var chipColor: Color {
+        if line.isTimed { return Theme.accent }
+        return isStampTarget ? Theme.accent : Color.white.opacity(0.7)
+    }
+
+    private var chipBackground: Color {
+        if isStampTarget { return Theme.accent.opacity(0.22) }
+        return Color.white.opacity(0.06)
+    }
+
+    private var showsNudges: Bool {
+        (hovering || focused == line.id) && line.isTimed
     }
 
     /// The two chips that move a stamped line by a tenth of a second, on hover.

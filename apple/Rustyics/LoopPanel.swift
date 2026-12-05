@@ -22,6 +22,19 @@ struct LoopPanel: View {
                     .foregroundStyle(.white.opacity(store.loopStart == nil ? 0.45 : 0.7))
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(statusHelp)
+
+                Toggle("Loop playback", isOn: Binding(
+                    get: { store.loopEnabled },
+                    set: { store.loopEnabled = $0 }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .disabled(!hasLoop)
+                .help(hasLoop
+                    ? (store.loopEnabled ? "Loop playback is on" : "Loop playback is off")
+                    : "Choose a loop end first")
             }
 
             HStack(spacing: Theme.tight) {
@@ -29,26 +42,26 @@ struct LoopPanel: View {
 
                 Spacer(minLength: 0)
 
-                move(-2, symbol: "chevron.backward.2", help: "Move the loop back two bars")
-                move(-1, symbol: "chevron.backward", help: "Move the loop back a bar", shortcut: .leftArrow)
-                move(1, symbol: "chevron.forward", help: "Move the loop on a bar", shortcut: .rightArrow)
-                move(2, symbol: "chevron.forward.2", help: "Move the loop on two bars")
+                move(-1, title: "−1 bar", help: "Move the loop back a bar", shortcut: .leftArrow)
+                move(1, title: "+1 bar", help: "Move the loop on a bar", shortcut: .rightArrow)
             }
 
-            HStack(spacing: Theme.row) {
-                Text("Lead-in")
-                    .font(.system(size: 11, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.7))
+            if hasLoop {
+                HStack(spacing: Theme.row) {
+                    Text("Lead-in")
+                        .font(.system(size: 11, design: .rounded))
+                        .foregroundStyle(.white.opacity(0.7))
 
-                Picker("Lead-in", selection: Binding(get: { store.leadIn }, set: { store.leadIn = $0 })) {
-                    Text("Off").tag(0.0)
-                    Text("0.25 s").tag(0.25)
-                    Text("0.5 s").tag(0.5)
-                    Text("1 s").tag(1.0)
+                    Picker("Lead-in", selection: Binding(get: { store.leadIn }, set: { store.leadIn = $0 })) {
+                        Text("Off").tag(0.0)
+                        Text("0.25 s").tag(0.25)
+                        Text("0.5 s").tag(0.5)
+                        Text("1.0 s").tag(1.0)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .help("Hear a little before the first bar on every pass")
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .help("Hear a little before the first bar on every pass")
             }
         }
         .padding(Theme.block)
@@ -58,13 +71,24 @@ struct LoopPanel: View {
         }
     }
 
-    /// `Bars 12–13 · 0:24.10–0:28.10`, or a dash while there is no loop. The
-    /// wording is the store's, so the panel and any other reader agree.
+    /// `Bars 12–13 · 2 bars`, or the exact times when the loop is off the bar
+    /// grid. The wording is the store's, so the panel and any other reader agree.
     private var status: String {
-        // Saying why the bar tools are inert beats a caption that would cost the
-        // card the height it needs on the shortest window.
-        if needsTempo { return "Needs a BPM and first beat" }
+        if store.loopStart != nil && !hasLoop { return "Choose an end" }
         return store.loopDescription ?? "No loop"
+    }
+
+    /// The exact times, plus why the bar tools are inert when they are.
+    private var statusHelp: String {
+        if store.loopStart != nil && !hasLoop {
+            return "Move the playhead and choose End at the playhead."
+        }
+        guard let times = store.loopTimes else { return "No loop set" }
+        return needsTempo ? "\(times)\nSet a BPM and first beat to move the loop by bars." : times
+    }
+
+    private var hasLoop: Bool {
+        store.isLoopComplete
     }
 
     private var needsTempo: Bool {
@@ -113,10 +137,14 @@ struct LoopPanel: View {
                 .disabled(store.loopStart == nil)
             if store.loopStart != nil {
                 Divider()
+                Button("Move back two bars") { store.shiftLoop(bars: -2) }
+                    .disabled(needsTempo || store.loopEnd == nil)
+                Button("Move on two bars") { store.shiftLoop(bars: 2) }
+                    .disabled(needsTempo || store.loopEnd == nil)
                 Button("Clear loop") { store.clearLoop() }
             }
         } label: {
-            Label(store.loopStart == nil ? "Set loop" : "Bars", systemImage: "repeat")
+            Label("Loop", systemImage: "repeat")
                 .font(.system(size: 11.5, weight: .semibold, design: .rounded))
                 .padding(.horizontal, Theme.row)
                 .frame(height: 26)
@@ -124,28 +152,24 @@ struct LoopPanel: View {
         .menuStyle(.button)
         .buttonStyle(.glass)
         .buttonBorderShape(.capsule)
-        .menuIndicator(.hidden)
-        .help("Set a loop of whole bars, or put its start and end at the playhead")
+        .menuIndicator(.visible)
+        .fixedSize(horizontal: true, vertical: false)
+        .help("Set, move or clear the loop")
         .accessibilityLabel("Loop options")
     }
 
-    @ViewBuilder
-    private func move(_ bars: Int, symbol: String, help: String, shortcut: KeyEquivalent? = nil) -> some View {
-        let button = Button { store.shiftLoop(bars: bars) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 10, weight: .bold))
-                .frame(width: 24, height: 24)
+    private func move(_ bars: Int, title: String, help: String, shortcut: KeyEquivalent) -> some View {
+        Button { store.shiftLoop(bars: bars) } label: {
+            Text(title)
+                .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                .padding(.horizontal, 8)
+                .frame(height: 24)
         }
         .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .disabled(store.loopStart == nil || store.loopEnd == nil || needsTempo)
+        .buttonBorderShape(.capsule)
+        .disabled(!hasLoop || needsTempo)
         .help(help)
         .accessibilityLabel(help)
-
-        if let shortcut {
-            button.keyboardShortcut(shortcut, modifiers: [.command, .option])
-        } else {
-            button
-        }
+        .keyboardShortcut(shortcut, modifiers: [.command, .option])
     }
 }

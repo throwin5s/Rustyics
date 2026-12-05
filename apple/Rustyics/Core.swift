@@ -8,6 +8,29 @@ import Foundation
 /// Everything here is a plain function, so the expensive parts can run off the
 /// main thread.
 enum Core {
+    /// Reads the time formats the app shows: `1:05.24`, `1:05`, or raw
+    /// seconds like `65.24`. Returns nil for anything else.
+    static func parseTime(_ text: String) -> Double? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false)
+        let seconds: Double?
+        switch parts.count {
+        case 1:
+            seconds = Double(parts[0])
+        case 2:
+            if let minutes = Double(parts[0]), let rest = Double(parts[1]) {
+                seconds = minutes * 60 + rest
+            } else {
+                seconds = nil
+            }
+        default:
+            seconds = nil
+        }
+        guard let seconds, seconds.isFinite, seconds >= 0 else { return nil }
+        return seconds
+    }
+
     /// Read once, so the window can show which core it is running.
     static let version: String = {
         guard let pointer = ry_version() else { return "rustyics-core" }

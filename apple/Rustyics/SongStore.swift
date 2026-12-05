@@ -34,6 +34,10 @@ final class SongStore {
     var offsetMs = 0
     var lines: [LyricLine] = []
     var followsPlayhead = true
+    /// The last lyric row the writer edited. It survives focus leaving the row
+    /// (for example when clicking Stamp next), so the transport keeps the target
+    /// the writer just chose instead of jumping to the first untimed line.
+    var focusedLineID: LyricLine.ID?
 
     /// The ideas pad: hooks and lines to try, kept with the project.
     var notes = ""
@@ -45,6 +49,8 @@ final class SongStore {
 
     var loopStart: Double?
     var loopEnd: Double?
+    /// Whether a set loop is currently repeating during playback.
+    var loopEnabled = true
     private var savedSnapshot: Data?
     /// The row whose text is being typed, so one edit session is one undo step.
     private var typingBurst: LyricLine.ID?
@@ -56,6 +62,8 @@ final class SongStore {
     private var player: AVAudioPlayer?
     private var ticker: Task<Void, Never>?
     private var saver: Task<Void, Never>?
+    /// Bumped after a stamp so the sheet can bring the new target into view.
+    private(set) var stampPulse = 0
 
     /// One bucket per point the whole-track waveform draws.
     private static let bucketCount = 720
@@ -86,6 +94,25 @@ final class SongStore {
 
     var untimedWrittenCount: Int {
         lines.filter { $0.start == nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+    }
+
+    /// The row Stamp will use: the focused row when it is still untimed,
+    /// otherwise the first untimed line that actually has words. The fallback
+    /// skips blank rows; a focused blank row is allowed because the writer is
+    /// standing in it.
+    var stampTargetIndex: Int? {
+        if let focusedLineID,
+           let index = lines.firstIndex(where: { $0.id == focusedLineID }),
+           lines[index].start == nil {
+            return index
+        }
+        return lines.firstIndex {
+            $0.start == nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    var stampTargetID: LyricLine.ID? {
+        stampTargetIndex.map { lines[$0].id }
     }
 
     /// The one place a saved project is built, so a new field cannot be added
@@ -157,6 +184,25 @@ final class SongStore {
         projectURL?.deletingPathExtension().lastPathComponent
     }
 
+    // MARK: - Recent projects
+
+    private static let recentProjectsKey = "recentProjectPaths"
+
+    /// The last few projects, newest first, with missing folders dropped.
+    var recentProjects: [URL] {
+        let paths = UserDefaults.standard.stringArray(forKey: Self.recentProjectsKey) ?? []
+        return paths
+            .map { URL(fileURLWithPath: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    func rememberProject(_ url: URL) {
+        var paths = UserDefaults.standard.stringArray(forKey: Self.recentProjectsKey) ?? []
+        paths.removeAll { $0 == url.path }
+        paths.insert(url.path, at: 0)
+        UserDefaults.standard.set(Array(paths.prefix(6)), forKey: Self.recentProjectsKey)
+    }
+
     // MARK: - Audio
 
     func attach(_ url: URL) {
@@ -187,6 +233,7 @@ final class SongStore {
         analysisGeneration = UUID()
         isAnalyzing = false
         analysisResult = nil
+        loopEnabled = false
         let buckets = Self.zoomBucketCount
         let generation = UUID()
         waveformGeneration = generation
@@ -233,6 +280,7 @@ final class SongStore {
         }
         loopStart = start
         loopEnd = end
+        loopEnabled = true
         seek(to: start)
     }
 
@@ -250,30 +298,53 @@ final class SongStore {
         }
     }
 
-    /// `Bars 12–13` for the loop, when a tempo and a first downbeat are known.
-    var loopBarRange: String? {
-        // A loop that starts before the first downbeat is not on the bar grid,
-        // so it is described by its times rather than by a bar that is not there.
+    /// The bars the loop covers, only when both ends sit on the bar grid. A
+    /// loop before the first downbeat, without a tempo, or starting/ending in
+    /// the middle of a bar has no bar span and is described by its exact times.
+    private var loopBarSpan: ClosedRange<Int>? {
         guard let start = loopStart, let end = loopEnd, end > start,
               let beat = beatLength, let origin = firstBeat, start >= origin else { return nil }
         let bar = beat * 4
-        let first = Int(floor((start - origin) / bar)) + 1
-        let last = max(first, Int(ceil((end - origin) / bar)))
-        return first == last ? "Bar \(first)" : "Bars \(first)–\(last)"
+        let startOffset = (start - origin) / bar
+        let endOffset = (end - origin) / bar
+        // Stamps and bar moves are exact; allow for the hundredth-second
+        // rounding in typed/imported times.
+        let tolerance = 0.005 / bar
+        guard abs(startOffset - startOffset.rounded()) <= tolerance,
+              abs(endOffset - endOffset.rounded()) <= tolerance else { return nil }
+        let first = Int(startOffset.rounded()) + 1
+        let last = Int(endOffset.rounded())
+        guard last >= first else { return nil }
+        return first...last
     }
 
-    /// `0:24.10–0:28.10` for the loop.
+    /// How many bars the loop covers. It comes from the same span as the label,
+    /// so an off-grid loop cannot read "Bars 1–2" and "1 bar" at once.
+    var loopBarCount: Int? {
+        guard let span = loopBarSpan else { return nil }
+        return span.upperBound - span.lowerBound + 1
+    }
+
+    /// `Bars 12–13` for the loop, when both ends sit on the bar grid.
+    var loopBarRange: String? {
+        guard let span = loopBarSpan else { return nil }
+        return span.lowerBound == span.upperBound
+            ? "Bar \(span.lowerBound)"
+            : "Bars \(span.lowerBound)–\(span.upperBound)"
+    }
+
+    /// `0:24.10 → 0:28.10` for the loop.
     var loopTimes: String? {
         guard let start = loopStart, let end = loopEnd, end > start else { return nil }
-        return "\(Core.formatTime(start, hundredths: true))–\(Core.formatTime(end, hundredths: true))"
+        return "\(Core.formatTime(start, hundredths: true)) → \(Core.formatTime(end, hundredths: true))"
     }
 
-    /// How the loop reads in one line, for the panel: bars when it sits on the
-    /// grid, times otherwise.
+    /// How the loop reads in one line, for the panel: bars and their count when
+    /// it sits on the grid, exact times otherwise. The exact times stay in the
+    /// tooltip.
     var loopDescription: String? {
-        guard let times = loopTimes else { return nil }
-        guard let range = loopBarRange else { return times }
-        return "\(range) · \(times)"
+        guard let range = loopBarRange, let count = loopBarCount else { return loopTimes }
+        return "\(range) · \(count) bar\(count == 1 ? "" : "s")"
     }
 
     // MARK: - Bars and lyrics
@@ -368,12 +439,13 @@ final class SongStore {
         guard start < duration else { return }
         loopStart = start
         loopEnd = min(start + bar, duration)
+        loopEnabled = true
         seek(to: start)
     }
 
     /// Whether the playhead is inside the set loop: doing the loop right now.
     private var playheadInsideLoop: Bool {
-        guard let start = loopStart, let end = loopEnd, end > start else { return false }
+        guard loopEnabled, let start = loopStart, let end = loopEnd, end > start else { return false }
         return playhead >= start && playhead < end
     }
 
@@ -381,7 +453,7 @@ final class SongStore {
     /// while it is inside the loop, otherwise the loop's first bar. This is what
     /// ties lyrics written while looping to the bars being practised.
     private var barForWrittenLine: Double? {
-        guard let start = loopStart, let end = loopEnd, end > start else { return nil }
+        guard loopEnabled, let start = loopStart, let end = loopEnd, end > start else { return nil }
         let anchor = playheadInsideLoop ? playhead : start
         let snapped = barStart(containing: anchor) ?? anchor
         // The loop can begin or end off the bar grid (start/end at the playhead),
@@ -413,9 +485,17 @@ final class SongStore {
         seek(to: moved)
     }
 
+    /// A loop needs both ends before it can repeat. Starting a new loop marks
+    /// the start and waits for the end instead of pretending it is playable.
+    var isLoopComplete: Bool {
+        guard let start = loopStart, let end = loopEnd else { return false }
+        return end > start
+    }
+
     func setLoopStart() {
         loopStart = playhead
-        if let end = loopEnd, end <= playhead { loopEnd = nil }
+        loopEnd = nil
+        loopEnabled = false
     }
 
     func setLoopEnd() {
@@ -424,11 +504,13 @@ final class SongStore {
             return
         }
         loopEnd = playhead
+        loopEnabled = true
     }
 
     func clearLoop() {
         loopStart = nil
         loopEnd = nil
+        loopEnabled = false
     }
 
     func analyzeAudio() {
@@ -459,7 +541,7 @@ final class SongStore {
         // Starting at a loop's head with a lead-in gives the pickup before the
         // first bar. The ticker applies the same lead-in on every wrap, so each
         // pass hears it while the bars themselves keep their timing.
-        if let start = loopStart, let end = loopEnd, end > start, abs(playhead - start) < 0.05 {
+        if loopEnabled, let start = loopStart, let end = loopEnd, end > start, abs(playhead - start) < 0.05 {
             playhead = max(0, start - leadIn)
         }
         player.currentTime = playhead
@@ -496,7 +578,7 @@ final class SongStore {
             while !Task.isCancelled {
                 guard let self, self.isPlaying, let player = self.player else { return }
                 self.playhead = player.currentTime
-                if let start = self.loopStart, let end = self.loopEnd, end > start,
+                if self.loopEnabled, let start = self.loopStart, let end = self.loopEnd, end > start,
                    self.playhead >= end || (!player.isPlaying && end >= self.duration - 0.03) {
                     // The lead-in is part of every pass, not just the first: it is
                     // there so the pickup can be heard, and it only reads as a
@@ -540,6 +622,13 @@ final class SongStore {
 
     @discardableResult
     func addLine(after id: LyricLine.ID? = nil) -> LyricLine.ID {
+        // The end-of-sheet buttons should reuse a trailing blank row rather than
+        // stacking a new empty line on every press.
+        if id == nil, let last = lines.last,
+           last.start == nil,
+           last.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return last.id
+        }
         recordLinesUndo("Add Line")
         let line = LyricLine(text: "", start: nil)
         if let id, let index = lines.firstIndex(where: { $0.id == id }) {
@@ -556,6 +645,7 @@ final class SongStore {
         recordLinesUndo("Delete Line")
         // The line leaves the sheet, but what it said stays in the history file.
         history.record(lines[index].text, for: id)
+        if focusedLineID == id { focusedLineID = nil }
         lines.remove(at: index)
         persistSoon()
     }
@@ -675,11 +765,12 @@ final class SongStore {
         return origin + ((time - origin) / step).rounded() * step
     }
 
-    /// Stamps the first untimed line without changing existing timestamps.
+    /// Stamps the current target without changing other timestamps, then asks
+    /// the sheet to reveal the next one.
     func stampAtPlayhead() {
-        if let line = lines.first(where: { $0.start == nil }) {
-            stamp(line.id)
-        }
+        guard let index = stampTargetIndex else { return }
+        stamp(lines[index].id)
+        stampPulse += 1
     }
 
     func clearTime(_ id: LyricLine.ID) {
@@ -790,6 +881,7 @@ final class SongStore {
         projectURL = url
         savedSnapshot = projectSnapshot
         errorMessage = nil
+        rememberProject(url)
         persistSoon()
     }
 
@@ -815,6 +907,7 @@ final class SongStore {
         // The open project replaces this sheet: keep what it said first.
         history.recordAll(lines.map { (id: $0.id, text: $0.text) })
         lines = project.lines
+        focusedLineID = nil
         projectURL = url
         errorMessage = nil
 
@@ -831,6 +924,7 @@ final class SongStore {
             seek(to: project.playhead)
         }
         savedSnapshot = projectSnapshot
+        rememberProject(url)
         persistSoon()
     }
 
@@ -844,6 +938,7 @@ final class SongStore {
         taps = []
         loopStart = nil
         loopEnd = nil
+        loopEnabled = false
         player?.stop()
         player = nil
         ticker?.cancel()

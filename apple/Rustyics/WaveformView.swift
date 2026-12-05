@@ -16,6 +16,16 @@ struct WaveformView: View {
                 : 0
 
             ZStack(alignment: .leading) {
+                if let start = store.loopStart, let end = store.loopEnd, end > start, store.duration > 0 {
+                    let left = width * CGFloat(start / store.duration)
+                    let right = width * CGFloat(end / store.duration)
+                    Rectangle()
+                        .fill(Theme.accent.opacity(store.loopEnabled ? 0.10 : 0.04))
+                        .frame(width: max(right - left, 1), height: height)
+                        .offset(x: left)
+                        .allowsHitTesting(false)
+                }
+
                 if store.peaks.isEmpty {
                     RoundedRectangle(cornerRadius: Theme.tileRadius, style: .continuous)
                         .fill(Color.white.opacity(0.03))
@@ -74,6 +84,18 @@ struct WaveformView: View {
                         .fill(Color.white.opacity(0.75))
                         .frame(width: 1.5, height: height)
                         .offset(x: width * ratio)
+                        .allowsHitTesting(false)
+                }
+
+                if let dragTime {
+                    let bubbleX = min(max(width * CGFloat(min(max(dragTime / store.duration, 0), 1)), 38), max(width - 38, 38))
+                    Text(Core.formatTime(dragTime, hundredths: true))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.7), in: Capsule())
+                        .position(x: bubbleX, y: 18)
                         .allowsHitTesting(false)
                 }
             }

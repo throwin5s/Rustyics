@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// The song's details — the names the export carries, and the tempo and key
-/// tools — in a sheet of their own, so the card beside the sheet is only ever
-/// the beat.
+/// The song's details — the names the export carries, the key and the lyric
+/// offset — in a sheet of their own. Tempo tools live in the Tempo row, so there
+/// is one BPM field rather than two that can disagree.
 struct SongDetailsView: View {
     @Environment(SongStore.self) private var store
     @Environment(\.dismiss) private var dismiss
@@ -30,77 +30,22 @@ struct SongDetailsView: View {
                         get: { store.artist },
                         set: { store.artist = $0; store.persistSoon() }
                     ))
-                    HStack(spacing: Theme.row) {
-                        field("BPM", text: Binding(
-                            get: { store.bpm },
-                            set: { store.bpm = $0; store.persistSoon() }
-                        ))
-                        field("Key", text: Binding(
-                            get: { store.musicalKey },
-                            set: { store.musicalKey = $0; store.persistSoon() }
-                        ))
-                    }
-
-                    offsetField()
-
-                    HStack(spacing: Theme.row) {
-                        Button("Tap tempo") { store.tapTempo() }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .help("Tap along with the beat and the tempo follows")
-
-                        Button("First beat here") { store.firstBeat = store.playhead; store.persistSoon() }
-                            .buttonStyle(.glass)
-                            .buttonBorderShape(.capsule)
-                            .controlSize(.small)
-                            .disabled(!store.hasAudio)
-                            .help("Give the first downbeat the playhead's time")
-
-                        Spacer(minLength: 0)
-                    }
-
-                    if let first = store.firstBeat {
-                        Theme.Caption(text: "First beat: \(Core.formatTime(first, hundredths: true))")
-                    }
+                    field("Key", text: Binding(
+                        get: { store.musicalKey },
+                        set: { store.musicalKey = $0; store.persistSoon() }
+                    ))
                     if let reference = Core.keyReference(store.musicalKey) {
                         Theme.Caption(text: reference)
                     }
 
-                    Button { store.analyzeAudio() } label: {
-                        Label(store.isAnalyzing ? "Listening…" : "Suggest BPM & key", systemImage: "sparkles")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.glass)
-                    .buttonBorderShape(.capsule)
-                    .controlSize(.small)
-                    .disabled(!store.hasAudio || store.isAnalyzing)
-                    .help("Estimate the tempo and key from the beat")
-
-                    if let result = store.analysisResult {
-                        HStack(spacing: Theme.row) {
-                            if let bpm = result.bpm {
-                                Button("Use \(String(format: "%.1f", bpm)) BPM") {
-                                    store.bpm = String(format: "%.1f", bpm)
-                                    store.persistSoon()
-                                }
-                            }
-                            if let key = result.key {
-                                Button("Use \(key)") { store.musicalKey = key; store.persistSoon() }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .buttonStyle(.glass)
-                        .buttonBorderShape(.capsule)
-                        .controlSize(.small)
-                    }
+                    offsetField()
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
         }
         .padding(Theme.inset + Theme.tight)
-        .frame(width: 470, height: 470)
+        .frame(width: 470, height: 420)
         .background { Theme.Backdrop() }
         .preferredColorScheme(.dark)
     }

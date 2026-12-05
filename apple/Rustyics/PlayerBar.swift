@@ -27,7 +27,7 @@ struct PlayerBar: View {
                         .buttonStyle(.glassProminent)
                         .buttonBorderShape(.circle)
                         .tint(Theme.accent)
-                        .help(store.isPlaying ? "Pause" : "Play")
+                        .help(store.isPlaying ? "Pause (Space)" : "Play (Space)")
                         .accessibilityLabel(store.isPlaying ? "Pause" : "Play")
                         .keyboardShortcut("p", modifiers: .command)
                 } else {
@@ -56,10 +56,29 @@ struct PlayerBar: View {
                 .foregroundStyle(.white.opacity(0.78))
                 .frame(width: 50, alignment: .trailing)
 
-            Slider(value: Binding(get: { store.playhead }, set: { store.seek(to: $0) }), in: 0...max(store.duration, 0.01))
-                .disabled(!store.hasAudio)
-                .accessibilityLabel("Playback position")
-                .accessibilityValue(Core.formatTime(store.playhead))
+            VStack(spacing: 3) {
+                if let start = store.loopStart, let end = store.loopEnd, end > start, store.duration > 0 {
+                    GeometryReader { geo in
+                        Capsule()
+                            .fill(Theme.accent.opacity(store.loopEnabled ? 0.55 : 0.2))
+                            .frame(
+                                width: max(geo.size.width * CGFloat((end - start) / store.duration), 2),
+                                height: 2
+                            )
+                            .offset(x: geo.size.width * CGFloat(start / store.duration))
+                    }
+                    .frame(height: 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                } else {
+                    Color.clear.frame(height: 2)
+                }
+
+                Slider(value: Binding(get: { store.playhead }, set: { store.seek(to: $0) }), in: 0...max(store.duration, 0.01))
+                    .disabled(!store.hasAudio)
+                    .accessibilityLabel("Playback position")
+                    .accessibilityValue(Core.formatTime(store.playhead))
+            }
 
             Text(Core.formatTime(store.duration))
                 .font(.system(size: 12, design: .monospaced))
@@ -79,10 +98,18 @@ struct PlayerBar: View {
             Button { store.stampAtPlayhead() } label: {
                 Label(stampTitle, systemImage: "clock")
                     .font(.system(size: 12.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(nextUntimedIndex == nil ? Color.white.opacity(0.35) : Theme.accent)
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.capsule)
             .controlSize(.large)
+            .overlay {
+                Capsule()
+                    .strokeBorder(
+                        Theme.accent.opacity(nextUntimedIndex == nil ? 0.12 : 0.55),
+                        lineWidth: 1
+                    )
+            }
             .disabled(!store.hasAudio || nextUntimedIndex == nil)
             .help("Next to stamp: \(stampTarget)")
             .keyboardShortcut("t", modifiers: .command)
@@ -92,15 +119,16 @@ struct PlayerBar: View {
         .glassPanel()
     }
 
-    private var nextUntimedIndex: Int? { store.lines.firstIndex(where: { $0.start == nil }) }
+    private var nextUntimedIndex: Int? { store.stampTargetIndex }
 
     private var stampTitle: String {
-        guard let index = nextUntimedIndex else { return "Stamp" }
-        return "Stamp \(index + 1)"
+        nextUntimedIndex == nil ? "Stamp" : "Stamp next"
     }
 
     private var stampTarget: String {
-        guard let index = nextUntimedIndex else { return store.lines.isEmpty ? "No lines yet" : "All lines timed" }
+        guard let index = nextUntimedIndex else {
+            return store.lines.isEmpty ? "No lines yet" : "All written lines are timed"
+        }
         let text = store.lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
         return "\(index + 1). " + (text.isEmpty ? "Empty line" : text)
     }

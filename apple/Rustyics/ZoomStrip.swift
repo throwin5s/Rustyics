@@ -23,9 +23,9 @@ struct ZoomStrip: View {
     /// The strip's furniture, named once: the ruler along the top, the marker
     /// under it, and the scrim and times along the foot.
     private enum Band {
-        static let numberTop: CGFloat = 2
-        static let markerTop: CGFloat = 12
-        static let markerBottom: CGFloat = 18
+        static let numberTop: CGFloat = 1
+        static let markerTop: CGFloat = 15
+        static let markerBottom: CGFloat = 21
         static let scrim: CGFloat = 14
         static let stamp: CGFloat = 7
         static let edge: CGFloat = 4
@@ -57,6 +57,19 @@ struct ZoomStrip: View {
                 drawEdges(&context, size: size, start: start, span: span)
             }
             .contentShape(Rectangle())
+            .overlay(alignment: .topLeading) {
+                if let dragTime {
+                    let bubbleX = x(of: min(max(dragTime, start), start + span), start: start, span: span, width: width)
+                    Text(bubbleText(dragTime))
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .position(x: min(max(bubbleX, 52), max(width - 52, 52)), y: 34)
+                        .allowsHitTesting(false)
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { event in
@@ -117,6 +130,14 @@ struct ZoomStrip: View {
     }
 
     // MARK: - Drag
+
+    private func bubbleText(_ time: Double) -> String {
+        var text = Core.formatTime(time, hundredths: true)
+        if let bar = store.barNumber(at: time) {
+            text += " · Bar \(bar)"
+        }
+        return text
+    }
 
     /// The playhead a horizontal drag lands on. The strip holds still and the
     /// song moves with the finger, so dragging right reaches back in time by the
@@ -250,7 +271,7 @@ struct ZoomStrip: View {
         guard right > left else { return }
         context.fill(
             Path(CGRect(x: left, y: 0, width: right - left, height: size.height)),
-            with: .color(Theme.accent.opacity(0.10))
+            with: .color(Theme.accent.opacity(store.loopEnabled ? 0.10 : 0.04))
         )
         // An edge only where the loop really has one: a boundary clamped to the
         // window's edge would draw a line that does not exist in the song.
@@ -265,7 +286,7 @@ struct ZoomStrip: View {
             edge.move(to: CGPoint(x: right, y: 0))
             edge.addLine(to: CGPoint(x: right, y: size.height))
         }
-        context.stroke(edge, with: .color(Theme.accent.opacity(0.65)), lineWidth: 1)
+        context.stroke(edge, with: .color(Theme.accent.opacity(store.loopEnabled ? 0.65 : 0.3)), lineWidth: 1)
     }
 
     private func drawGrid(_ context: inout GraphicsContext, size: CGSize, start: Double, span: Double) {
@@ -289,6 +310,8 @@ struct ZoomStrip: View {
         let beatSpacing = size.width * beat / span
         // Bars that already hold lyrics get a marked number and a tab, so a bar
         // that is spoken for is never a guess.
+        let barSpacing = size.width * beat * 4 / span
+        let numberStride = barSpacing < 34 ? 2 : 1
         let lyricBars = Set(store.lyricBars)
         var beats = Path()
         var bars = Path()
@@ -305,15 +328,17 @@ struct ZoomStrip: View {
                 bars.move(to: CGPoint(x: point, y: 0))
                 bars.addLine(to: CGPoint(x: point, y: size.height))
                 // Keep a number near the right edge inside the strip.
-                let fits = point + 21 <= size.width
+                let fits = point + 24 <= size.width
                 let hasLyrics = lyricBars.contains(number)
-                context.draw(
-                    Text("\(number)")
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(hasLyrics ? Theme.accent : .white.opacity(0.5)),
-                    at: CGPoint(x: fits ? point + 3 : point - 3, y: Band.numberTop),
-                    anchor: fits ? .topLeading : .topTrailing
-                )
+                if (number - 1) % numberStride == 0 {
+                    context.draw(
+                        Text("\(number)")
+                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(hasLyrics ? Theme.accent : .white.opacity(0.65)),
+                        at: CGPoint(x: fits ? point + 3 : point - 3, y: Band.numberTop),
+                        anchor: fits ? .topLeading : .topTrailing
+                    )
+                }
                 if hasLyrics {
                     // A tab on the bar line itself: still visible where a number
                     // is squeezed by the strip's edge.
@@ -344,11 +369,11 @@ struct ZoomStrip: View {
             seconds.addLine(to: CGPoint(x: point, y: size.height))
             // Every second is too many labels; every other one is a ruler.
             if Int(time) % 2 == 0, abs(time - time.rounded()) < 0.01 {
-                let fits = point + 22 <= size.width
+                let fits = point + 25 <= size.width
                 context.draw(
                     Text("\(Int(time))s")
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.42)),
+                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.white.opacity(0.6)),
                     at: CGPoint(x: fits ? point + 3 : point - 3, y: Band.numberTop),
                     anchor: fits ? .topLeading : .topTrailing
                 )
@@ -399,18 +424,18 @@ struct ZoomStrip: View {
     }
 
     private func drawEdges(_ context: inout GraphicsContext, size: CGSize, start: Double, span: Double) {
-        let font = Font.system(size: 8.5, weight: .medium, design: .monospaced)
+        let font = Font.system(size: 10, weight: .medium, design: .monospaced)
         context.draw(
             Text(Core.formatTime(start, hundredths: true))
                 .font(font)
-                .foregroundStyle(.white.opacity(0.5)),
+                .foregroundStyle(.white.opacity(0.68)),
             at: CGPoint(x: Band.inset, y: size.height - Band.edge),
             anchor: .bottomLeading
         )
         context.draw(
             Text(Core.formatTime(start + span, hundredths: true))
                 .font(font)
-                .foregroundStyle(.white.opacity(0.5)),
+                .foregroundStyle(.white.opacity(0.68)),
             at: CGPoint(x: size.width - Band.inset, y: size.height - Band.edge),
             anchor: .bottomTrailing
         )
